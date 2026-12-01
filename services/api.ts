@@ -1,7 +1,8 @@
-import axios from 'axios';
+import axios, { type AxiosRequestConfig } from 'axios';
 import { API_BASE_URL } from '@/constants/config';
 import { useAuthStore } from '@/store/authStore';
 import { enqueueOperation } from '@/utils/offlineQueue';
+import { deadlineIsOpen, readShopDeadline, requiresCurrentSubscription } from '@/utils/subscriptionDeadline';
 import { refreshAuthToken } from '@/utils/tokenRefresh';
 import { randomUUID } from '@/utils/uuid';
 import NetInfo from '@react-native-community/netinfo';
@@ -14,6 +15,8 @@ declare module 'axios' {
   export interface AxiosRequestConfig {
     /** Never queue this request offline — fail visibly instead. */
     realtimeOnly?: boolean;
+    requestAccountScope?: string;
+    _idempotencyKey?: string;
   }
 }
 
@@ -37,7 +40,7 @@ const api = axios.create({
 // them from a queue hours later could charge the owner unexpectedly.
 // A chat message answered hours later, out of context, would be actively
 // wrong rather than just delayed.
-const REALTIME_ONLY = ['/mpesa/initiate', '/mpesa/verify-receipt', '/refund', '/subscriptions/', '/staff/seat-payment', '/ai/chat'];
+const REALTIME_ONLY = ['/mpesa/initiate', '/mpesa/verify-receipt', '/refund', '/subscriptions/', '/staff/seat-payment', '/ai/chat', '/shop/ai-consent'];
 
 // Auth requests carry credentials and only make sense interactively — never
 // write them (and the password inside) to the offline outbox. Fail fast with
@@ -80,7 +83,7 @@ const checkOffline = async (): Promise<boolean> => {
       new Promise<null>(resolve => setTimeout(() => resolve(null), 1500)),
     ]);
     if (!state) return false; // timed out → assume online
-    return state.isConnected === false; // null isConnected → assume online
+    return state.isConnected === false || state.isInternetReachable === false;
   } catch {
     return false; // any error → assume online
   }
@@ -99,6 +102,18 @@ const queueAndReject = (
   body: any,
   idempotencyKey: string,
 ) => {
+  if (requiresCurrentSubscription(url)) {
+    const user = useAuthStore.getState().user;
+    const deadline = readShopDeadline(user?.shop?._id);
+    if (!deadlineIsOpen(deadline)) {
+      return Promise.reject({
+        subscriptionLocked: true,
+        message: deadline === undefined
+          ? 'Reconnect to verify the subscription before saving this transaction.'
+          : 'The shop subscription has ended. New transactions are paused.',
+      });
+    }
+  }
   const queued = enqueueOperation(
     { method, url, body: body ?? null },
     idempotencyKey,
@@ -115,11 +130,25 @@ const queueAndReject = (
   });
 };
 
+const currentRequestScope = () => {
+  const { user, sessionGeneration } = useAuthStore.getState();
+  return JSON.stringify([user?._id, user?.shop?._id, sessionGeneration]);
+};
+
+const requestAccountChanged = (config?: AxiosRequestConfig): boolean =>
+  config?.requestAccountScope !== undefined && config.requestAccountScope !== currentRequestScope();
+
+const accountChangedError = () => Object.assign(new Error('The active account changed. Try again in the current account.'), {
+  code: 'ACCOUNT_CHANGED',
+});
+
 // ── Request interceptor ────────────────────────────────────────────────────────
 // Adds auth token.
 // For non-GET requests: generates a stable idempotency key (UUID, not Date.now),
 // pre-flights connectivity, and queues the operation if offline.
 api.interceptors.request.use(async (config) => {
+  config.requestAccountScope ??= currentRequestScope();
+  if (requestAccountChanged(config)) throw accountChangedError();
   const token = useAuthStore.getState().token;
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -129,12 +158,13 @@ api.interceptors.request.use(async (config) => {
     // Generate ONE stable key per request attempt. Stored on the config so the
     // response interceptor can use it if the request fails mid-flight, and
     // reused when the same config is replayed after a token refresh.
-    const idempotencyKey = (config as any)._idempotencyKey ?? randomUUID();
-    (config as any)._idempotencyKey = idempotencyKey;
+    const idempotencyKey = config._idempotencyKey ?? randomUUID();
+    config._idempotencyKey = idempotencyKey;
     // Forward to server so it can deduplicate on its end.
     config.headers['X-Idempotency-Key'] = idempotencyKey;
 
     const offline = await checkOffline();
+    if (requestAccountChanged(config)) throw accountChangedError();
     if (offline) {
       if (isRealtimeOnly(config.url ?? '', config as { realtimeOnly?: boolean })) {
         throw new Error('OFFLINE_REALTIME');
@@ -167,8 +197,12 @@ api.interceptors.request.use(async (config) => {
 //     the user never has to wait 12 s then lose their data.
 //   • 401 → auto-logout
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (requestAccountChanged(response.config)) throw accountChangedError();
+    return response;
+  },
   async (error) => {
+    if (requestAccountChanged(error.config)) throw accountChangedError();
     if (error.message === 'OFFLINE_QUEUED') {
       return Promise.reject({
         offlineQueued: true,
@@ -192,19 +226,15 @@ api.interceptors.response.use(
         // Re-use the key generated in the request interceptor so the idempotency
         // table deduplicates this if it was already queued by a fast pre-flight.
         const key =
-          (config as any)._idempotencyKey ??
+          config._idempotencyKey ??
           `net-fail:${config.method}:${config.url}:${randomUUID()}`;
         return queueAndReject(config.method, config.url ?? '', config.data, key);
       }
       if (isRealtimeOnly(config?.url ?? '', config)) {
-        // A realtime-only write (M-Pesa, a refund, a credit sale, …) that was
-        // dispatched — pre-flight said online — but then failed mid-flight.
-        // Never queued and never a bare "Network Error" either: same message
-        // the pre-flight check above already gives this same class of
-        // endpoint, so a connection that drops mid-tap and one that's down
-        // from the start read identically to the cashier.
+        // The server may have committed before the response was lost.
         return Promise.reject({
           offlineRealtime: true,
+          outcomeUnknown: true,
           message: 'This requires an internet connection. Please connect and try again.',
         });
       }
@@ -219,9 +249,10 @@ api.interceptors.response.use(
       const cfg = error.config;
       // Access token expired mid-session: refresh once (single-flight) and
       // replay the original request so the user never notices.
-      if (cfg && !cfg._retriedAfterRefresh && useAuthStore.getState().refreshToken) {
+      if (cfg?.headers?.Authorization && !cfg._retriedAfterRefresh && useAuthStore.getState().refreshToken) {
         try {
           const newToken = await refreshAuthToken();
+          if (requestAccountChanged(cfg)) return Promise.reject(accountChangedError());
           if (newToken) {
             cfg._retriedAfterRefresh = true;
             cfg.headers = { ...(cfg.headers ?? {}), Authorization: `Bearer ${newToken}` };

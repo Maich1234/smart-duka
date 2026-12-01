@@ -1,5 +1,6 @@
+import { LoadingState } from '@/components/ui/LoadingState';
 import React, { useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Animated, { FadeInUp, LinearTransition } from 'react-native-reanimated';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -194,11 +195,7 @@ export const PaymentMethodsScreen: React.FC = () => {
   };
 
   if (isLoading && methods.length === 0) {
-    return (
-      <View style={styles.loading}>
-        <ActivityIndicator color={Colors.primary} />
-      </View>
-    );
+    return <LoadingState />;
   }
 
   return (
@@ -403,7 +400,6 @@ export const PaymentMethodsScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: Colors.background },
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.background },
   content: { padding: Spacing.md },
   intro: {
     fontSize: Typography.size.small,

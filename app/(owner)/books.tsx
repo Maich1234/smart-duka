@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Screen } from '@/components/ui/Screen';
 import { AnimatedPressable } from '@/components/ui/AnimatedPressable';
 import { QueryError } from '@/components/ui/QueryError';
@@ -30,13 +30,18 @@ import { BorderRadius } from '@/constants/BorderRadius';
  * "needs connection" state rather than falling back to cached figures.
  */
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
+const calendarDate = (date: Date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return [year, month, day].join('-');
+};
 
 const monthRange = (offset: number) => {
   const now = new Date();
   const from = new Date(now.getFullYear(), now.getMonth() - offset, 1);
   const to = new Date(now.getFullYear(), now.getMonth() - offset + 1, 0);
-  return { from: iso(from), to: iso(offset === 0 ? now : to) };
+  return { from: calendarDate(from), to: calendarDate(offset === 0 ? now : to) };
 };
 
 const PRESETS: { label: string; range: () => { from: string; to: string } }[] = [
@@ -44,7 +49,7 @@ const PRESETS: { label: string; range: () => { from: string; to: string } }[] = 
   { label: 'Last month', range: () => monthRange(1) },
   {
     label: 'This year',
-    range: () => ({ from: iso(new Date(new Date().getFullYear(), 0, 1)), to: iso(new Date()) }),
+    range: () => ({ from: calendarDate(new Date(new Date().getFullYear(), 0, 1)), to: calendarDate(new Date()) }),
   },
 ];
 
@@ -88,7 +93,8 @@ const humanise = (key: string) =>
 export default function BooksScreen() {
   const { toast } = useAlert();
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [period, setPeriod] = useState(() => monthRange(0));
+  const [selectedPreset, setSelectedPreset] = useState(0);
+  const period = PRESETS[selectedPreset].range();
   const [downloading, setDownloading] = useState<BookFormat | null>(null);
 
   const catalogueQuery = useQuery({
@@ -107,11 +113,6 @@ export default function BooksScreen() {
     // predates this morning's sales is worse than a spinner.
     staleTime: 0,
     retry: false,
-    // Keep the previous book/period on screen while the next one is built,
-    // instead of the document dropping to a skeleton on every tab/period
-    // tap — isPlaceholderData below marks it as stale so it's never mistaken
-    // for the freshly-built figure the staleTime:0 above is protecting.
-    placeholderData: keepPreviousData,
   });
 
   const doc = bookQuery.data;
@@ -121,10 +122,10 @@ export default function BooksScreen() {
     [doc]
   );
 
-  const downloadDisabled = isEmpty || downloading !== null;
+  const downloadDisabled = !doc || isEmpty || downloading !== null;
 
   const handleDownload = async (format: BookFormat) => {
-    if (!doc || !activeKey) return;
+    if (!doc || !activeKey || downloadDisabled) return;
     haptics.selection();
     setDownloading(format);
     try {
@@ -144,7 +145,7 @@ export default function BooksScreen() {
     return <Screen {...screenProps}><ListSkeleton rows={4} /></Screen>;
   }
 
-  if (catalogueQuery.isError) {
+  if (!catalogueQuery.data) {
     return (
       <Screen {...screenProps}>
         <QueryError
@@ -162,7 +163,7 @@ export default function BooksScreen() {
       </Text>
 
       {/* Which book */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipRow} contentContainerStyle={s.chipRowContent}>
+      <View style={s.chipRow} accessibilityRole="tablist" accessibilityLabel="Financial record">
         {catalogueQuery.data?.books.map((entry) => {
           const active = entry.key === activeKey;
           return (
@@ -170,28 +171,27 @@ export default function BooksScreen() {
               key={entry.key}
               onPress={() => { haptics.selection(); setSelectedKey(entry.key); }}
               style={[s.chip, active && s.chipActive]}
-              accessibilityRole="button"
+              accessibilityRole="tab"
               accessibilityState={{ selected: active }}
             >
               <Text style={[s.chipText, active && s.chipTextActive]}>{entry.title}</Text>
             </AnimatedPressable>
           );
         })}
-      </ScrollView>
+      </View>
 
       {activeBook && <Text style={s.bookHint}>{activeBook.description}</Text>}
 
       {/* Which period */}
-      <View style={s.periodRow}>
-        {PRESETS.map((preset) => {
-          const range = preset.range();
-          const active = range.from === period.from && range.to === period.to;
+      <View style={s.periodRow} accessibilityRole="tablist" accessibilityLabel="Record period">
+        {PRESETS.map((preset, index) => {
+          const active = index === selectedPreset;
           return (
             <AnimatedPressable
               key={preset.label}
-              onPress={() => { haptics.selection(); setPeriod(range); }}
+              onPress={() => { haptics.selection(); setSelectedPreset(index); }}
               style={[s.periodChip, active && s.periodChipActive]}
-              accessibilityRole="button"
+              accessibilityRole="tab"
               accessibilityState={{ selected: active }}
             >
               <Text style={[s.periodText, active && s.periodTextActive]}>{preset.label}</Text>
@@ -200,7 +200,9 @@ export default function BooksScreen() {
         })}
       </View>
 
-      {bookQuery.isLoading && !doc ? (
+      {!activeKey ? (
+        <Text style={s.empty}>No financial records are available.</Text>
+      ) : bookQuery.isLoading && !doc ? (
         <ListSkeleton rows={5} />
       ) : bookQuery.isError || !doc ? (
         <QueryError
@@ -210,15 +212,8 @@ export default function BooksScreen() {
       ) : (
         <>
           <View style={s.card}>
-            <Text style={s.bookTitle}>{doc.title}</Text>
+            <Text style={s.bookTitle} accessibilityRole="header">{doc.title}</Text>
             <Text style={s.bookPeriod}>{doc.period.label} · in {currency}</Text>
-
-            {bookQuery.isPlaceholderData && (
-              <View style={s.updatingRow}>
-                <ActivityIndicator size="small" color={Colors.textTertiary} />
-                <Text style={s.updatingText}>Updating figures for this selection…</Text>
-              </View>
-            )}
 
             {doc.meta.estimated && (
               <View style={s.warning}>
@@ -253,49 +248,8 @@ export default function BooksScreen() {
             )}
           </View>
 
-          {/* A short preview so the numbers above are traceable to something */}
-          {!isEmpty && doc.sections[0]?.rows.length > 0 && (
-            <View style={s.card}>
-              <Text style={s.sectionHeading}>
-                First {Math.min(5, doc.sections[0].rows.length)} of{' '}
-                {doc.sections.reduce((n, sec) => n + sec.rows.length, 0)} entries
-              </Text>
-              {doc.sections[0].rows.slice(0, 5).map((row, i) => {
-                const [first, ...rest] = doc.columns;
-                const money = doc.columns.find((c) => c.type === 'money');
-                return (
-                  <View key={i} style={s.previewRow}>
-                    <View style={s.previewMain}>
-                      <Text style={s.previewPrimary} numberOfLines={1}>
-                        {formatCell(row[rest[0]?.key ?? first.key], rest[0] ?? first, currency)}
-                      </Text>
-                      <Text style={s.previewSecondary}>
-                        {formatCell(row[first.key], first, currency)}
-                      </Text>
-                    </View>
-                    {money && (
-                      <Text style={s.previewAmount}>
-                        {formatCell(row[money.key], money, currency)}
-                      </Text>
-                    )}
-                  </View>
-                );
-              })}
-              <Text style={s.previewNote}>Download the file for the full record.</Text>
-            </View>
-          )}
-
-          {doc.footnotes.length > 0 && (
-            <View style={s.card}>
-              <Text style={s.sectionHeading}>Notes</Text>
-              {doc.footnotes.map((note, i) => (
-                <Text key={i} style={s.footnote}>• {note}</Text>
-              ))}
-            </View>
-          )}
-
           <View style={s.card}>
-            <Text style={s.sectionHeading}>Download</Text>
+            <Text style={s.sectionHeading} accessibilityRole="header">Download</Text>
 
             <AnimatedPressable
               onPress={() => handleDownload(PRIMARY_FORMAT.value)}
@@ -331,7 +285,7 @@ export default function BooksScreen() {
                   ) : (
                     <Ionicons name={icon} size={17} color={Colors.primary} />
                   )}
-                  <Text style={s.secondaryBtnText}>{label}</Text>
+                  <Text style={s.secondaryBtnText}>{downloading === value ? 'Preparing…' : label}</Text>
                 </AnimatedPressable>
               ))}
             </View>
@@ -342,6 +296,48 @@ export default function BooksScreen() {
                 : 'Saves to your phone, or send straight to WhatsApp or email.'}
             </Text>
           </View>
+
+          {/* A short preview so the numbers above are traceable to something */}
+          {!isEmpty && doc.sections[0]?.rows.length > 0 && (
+            <View style={s.card}>
+              <Text style={s.sectionHeading} accessibilityRole="header">
+                First {Math.min(5, doc.sections[0].rows.length)} of{' '}
+                {doc.sections.reduce((n, sec) => n + sec.rows.length, 0)} entries
+              </Text>
+              {doc.sections[0].rows.slice(0, 5).map((row, i) => {
+                const [first, ...rest] = doc.columns;
+                const money = doc.columns.find((c) => c.type === 'money');
+                return (
+                  <View key={i} style={s.previewRow}>
+                    <View style={s.previewMain}>
+                      <Text style={s.previewPrimary}>
+                        {formatCell(row[rest[0]?.key ?? first.key], rest[0] ?? first, currency)}
+                      </Text>
+                      <Text style={s.previewSecondary}>
+                        {formatCell(row[first.key], first, currency)}
+                      </Text>
+                    </View>
+                    {money && (
+                      <Text style={s.previewAmount}>
+                        {formatCell(row[money.key], money, currency)}
+                      </Text>
+                    )}
+                  </View>
+                );
+              })}
+              <Text style={s.previewNote}>Download the file for the full record.</Text>
+            </View>
+          )}
+
+          {doc.footnotes.length > 0 && (
+            <View style={s.card}>
+              <Text style={s.sectionHeading} accessibilityRole="header">Notes</Text>
+              {doc.footnotes.map((note, i) => (
+                <Text key={i} style={s.footnote}>• {note}</Text>
+              ))}
+            </View>
+          )}
+
         </>
       )}
     </Screen>
@@ -356,9 +352,11 @@ const s = StyleSheet.create({
     marginTop: 2,
     marginBottom: Spacing.md,
   },
-  chipRow: { marginHorizontal: -Spacing.lg },
-  chipRowContent: { paddingHorizontal: Spacing.lg, gap: Spacing.xs },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs },
   chip: {
+    minHeight: 44,
+    maxWidth: '100%',
+    justifyContent: 'center',
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm,
     borderRadius: BorderRadius.full,
@@ -383,6 +381,9 @@ const s = StyleSheet.create({
   periodRow: { flexDirection: 'row', gap: Spacing.xs, marginVertical: Spacing.md },
   periodChip: {
     flex: 1,
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.xs,
     paddingVertical: Spacing.sm,
     borderRadius: BorderRadius.md,
     backgroundColor: Colors.background,
@@ -390,6 +391,7 @@ const s = StyleSheet.create({
   },
   periodChipActive: { backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.primary },
   periodText: {
+    textAlign: 'center',
     fontSize: Typography.size.small,
     fontFamily: Typography.fontFamily,
     color: Colors.textSecondary,
@@ -413,17 +415,6 @@ const s = StyleSheet.create({
     fontFamily: Typography.fontFamily,
     color: Colors.textSecondary,
     marginTop: 2,
-  },
-  updatingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.xs,
-    marginTop: Spacing.sm,
-  },
-  updatingText: {
-    fontSize: Typography.size.caption,
-    fontFamily: Typography.fontFamily,
-    color: Colors.textTertiary,
   },
   warning: {
     flexDirection: 'row',
@@ -449,13 +440,16 @@ const s = StyleSheet.create({
     textAlign: 'center',
   },
   totals: { marginTop: Spacing.md, gap: Spacing.sm },
-  totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
+  totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: Spacing.sm },
   totalLabel: {
+    flex: 1,
     fontSize: Typography.size.small,
     fontFamily: Typography.fontFamily,
     color: Colors.textSecondary,
   },
   totalValue: {
+    flexShrink: 1,
+    textAlign: 'right',
     fontSize: Typography.size.body,
     fontFamily: Typography.fontFamilyBold,
     color: Colors.textPrimary,
@@ -490,6 +484,8 @@ const s = StyleSheet.create({
     marginTop: 1,
   },
   previewAmount: {
+    flexShrink: 1,
+    textAlign: 'right',
     fontSize: Typography.size.small,
     fontFamily: Typography.fontFamilySemiBold,
     color: Colors.textPrimary,
@@ -537,6 +533,8 @@ const s = StyleSheet.create({
     minHeight: 44,
   },
   secondaryBtnText: {
+    flexShrink: 1,
+    textAlign: 'center',
     fontSize: Typography.size.small,
     fontFamily: Typography.fontFamilySemiBold,
     color: Colors.primary,

@@ -1,9 +1,3 @@
-/**
- * Premium report sections: insights carousel, quick shortcuts, top products
- * leaderboard, staff performance, customer ratings, and stock intelligence.
- * All sections source their own styling and require no external Card/Section
- * primitives so the visual hierarchy can be fully bespoke.
- */
 import React from 'react';
 import { AnimatedPressable } from '@/components/ui/AnimatedPressable';
 import {
@@ -12,9 +6,7 @@ import {
   StyleSheet,
   ScrollView,
 } from 'react-native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import Svg, { Rect, Text as SvgText, Line as SvgLine } from 'react-native-svg';
 import type { ReportSummary, TopProduct, StaffPerformance, ReportPeriod, ReportBucket } from '@/services/reports';
@@ -30,21 +22,6 @@ import { formatCurrency } from '@/utils/formatters';
 
 // ─── shared primitives ────────────────────────────────────────────────────────
 
-/**
- * Horizontal rails run edge to edge: they cancel the screen's gutter and
- * re-apply it as content padding, so a card that scrolls off is cut by the
- * screen rather than sliced in mid-air 24px short of it. SCREEN_GUTTER must
- * stay in step with the reports screen's `paddingHorizontal`.
- */
-const SCREEN_GUTTER = Spacing.lg;
-const CAROUSEL_BLEED = { marginHorizontal: -SCREEN_GUTTER } as const;
-
-/**
- * Deliberately *not* animated. Every section already enters as one block, and
- * a nested `entering` inside an entering parent leaves the child stranded at
- * its initial translateY under Reanimated 4 — which is what used to drop these
- * headers behind the card underneath them.
- */
 function SectionHeader({
   icon,
   title,
@@ -60,8 +37,8 @@ function SectionHeader({
         <Ionicons name={icon} size={15} color={Colors.primary} />
       </View>
       <View style={sh.text}>
-        <Text style={sh.title}>{title}</Text>
-        {subtitle && <Text style={sh.subtitle} numberOfLines={2}>{subtitle}</Text>}
+        <Text style={sh.title} accessibilityRole="header">{title}</Text>
+        {subtitle && <Text style={sh.subtitle}>{subtitle}</Text>}
       </View>
     </View>
   );
@@ -90,9 +67,9 @@ const sh = StyleSheet.create({
     letterSpacing: -0.2,
   },
   subtitle: {
-    fontSize: 11,
+    fontSize: Typography.size.caption,
     fontFamily: Typography.fontFamily,
-    color: Colors.textTertiary,
+    color: Colors.textSecondary,
     marginTop: 1,
   },
 });
@@ -152,192 +129,28 @@ const ec = StyleSheet.create({
   },
 });
 
-// ─── InsightCards ─────────────────────────────────────────────────────────────
-
-interface InsightItem {
-  id: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  bg: string;
-  iconColor: string;
-  label: string;
-  value: string;
-  sub: string;
-}
-
-function buildInsights(
-  summary: ReportSummary,
-  series: ReportBucket[],
-  currency: string | undefined,
-  period: ReportPeriod,
-): InsightItem[] {
-  const items: InsightItem[] = [];
-
-  // Peak period
-  const peak = series.reduce(
-    (best, b) => (b.total > best.total ? b : best),
-    series[0] ?? { total: 0, label: '' },
-  );
-  if (peak && peak.total > 0) {
-    items.push({
-      id: 'peak',
-      icon: 'flame-outline',
-      bg: '#FFF4EE',
-      iconColor: '#E4612F',
-      label: 'Peak',
-      value: peak.label,
-      sub: formatCurrency(peak.total, currency),
-    });
-  }
-
-  // Profit margin
-  if (summary.totalRevenue > 0) {
-    const margin = (summary.netProfit / summary.totalRevenue) * 100;
-    items.push({
-      id: 'margin',
-      icon: margin >= 0 ? 'trending-up-outline' : 'trending-down-outline',
-      bg: margin >= 0 ? Colors.successSubtle : Colors.dangerSubtle,
-      iconColor: margin >= 0 ? Colors.success : Colors.danger,
-      label: 'Net Margin',
-      value: `${Math.abs(margin).toFixed(1)}%`,
-      sub: margin >= 0 ? 'Profitable' : 'Review costs',
-    });
-  }
-
-  // Payment dominance
-  if (summary.totalRevenue > 0) {
-    const cashPct = (summary.cashTotal / summary.totalRevenue) * 100;
-    const dominant = cashPct >= 50 ? 'Cash' : 'M-Pesa';
-    const pct = cashPct >= 50 ? cashPct : 100 - cashPct;
-    items.push({
-      id: 'payment',
-      icon: 'wallet-outline',
-      bg: '#EFF6FF',
-      iconColor: Colors.info,
-      label: 'Top Method',
-      value: dominant,
-      sub: `${pct.toFixed(0)}% of revenue`,
-    });
-  }
-
-  // Expense burden
-  if (summary.expenseTotal > 0 && summary.totalRevenue > 0) {
-    const ratio = (summary.expenseTotal / summary.totalRevenue) * 100;
-    items.push({
-      id: 'expenses',
-      icon: 'card-outline',
-      bg: Colors.warningSubtle,
-      iconColor: Colors.warning,
-      label: 'Expenses',
-      value: formatCurrency(summary.expenseTotal, currency),
-      sub: `${ratio.toFixed(0)}% of revenue`,
-    });
-  }
-
-  // Average transaction
-  if (summary.totalTransactions > 0) {
-    items.push({
-      id: 'avg',
-      icon: 'calculator-outline',
-      bg: Colors.primarySubtle,
-      iconColor: Colors.primary,
-      label: 'Avg. Sale',
-      value: formatCurrency(summary.averageSale, currency),
-      sub: `${summary.totalTransactions} transactions`,
-    });
-  }
-
-  return items;
-}
-
-interface InsightCardsProps {
-  summary: ReportSummary;
-  series: ReportBucket[];
-  currency?: string;
-  period: ReportPeriod;
-}
-
-export function InsightCards({ summary, series, currency, period }: InsightCardsProps) {
-  const items = buildInsights(summary, series, currency, period);
-  if (items.length === 0) return null;
-
-  return (
-    <Animated.View entering={FadeInDown.duration(380).delay(200)}>
-      <SectionHeader icon="bulb-outline" title="Quick Insights" />
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={CAROUSEL_BLEED}
-        contentContainerStyle={ins.scroll}
-      >
-        {items.map((item, i) => (
-          <View key={item.id} style={[ins.card, Shadows.sm]}>
-            <View style={[ins.iconWrap, { backgroundColor: item.bg }]}>
-              <Ionicons name={item.icon} size={16} color={item.iconColor} />
-            </View>
-            <Text style={ins.label}>{item.label}</Text>
-            <Text style={ins.value} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-              {item.value}
-            </Text>
-            <Text style={ins.sub} numberOfLines={1}>{item.sub}</Text>
-          </View>
-        ))}
-      </ScrollView>
-    </Animated.View>
-  );
-}
-
-const ins = StyleSheet.create({
-  scroll: {
-    gap: Spacing.sm,
-    paddingHorizontal: SCREEN_GUTTER,
-    paddingBottom: Spacing.xs,
-  },
-  card: {
-    width: 150,
-    backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.md,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    gap: 3,
-  },
-  iconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: BorderRadius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 6,
-  },
-  label: {
-    fontSize: 10,
-    fontFamily: Typography.fontFamilySemiBold,
-    color: Colors.textTertiary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  value: {
-    fontSize: 16,
-    fontFamily: Typography.fontFamilyBold,
-    color: Colors.textPrimary,
-    letterSpacing: -0.3,
-  },
-  sub: {
-    fontSize: 11,
-    color: Colors.textTertiary,
-    fontFamily: Typography.fontFamily,
-  },
-});
-
 // ─── QuickShortcuts ───────────────────────────────────────────────────────────
 
 const SHORTCUTS = [
   {
+    id: 'records',
+    label: 'Financial Records',
+    sub: 'Download PDF, Excel or CSV',
+    icon: 'document-text-outline' as const,
+    route: '/(owner)/books',
+  },
+  {
+    id: 'business',
+    label: 'My Business',
+    sub: 'Capital, stock value and assets',
+    icon: 'business-outline' as const,
+    route: '/(owner)/business',
+  },
+  {
     id: 'daily-summary',
     label: 'Daily Summary',
-    sub: 'End-of-day report',
+    sub: 'Today and yesterday',
     icon: 'sunny-outline' as const,
-    colors: ['#0D3B2E', '#0F766E'] as [string, string],
     route: '/(owner)/summary',
   },
   {
@@ -345,7 +158,6 @@ const SHORTCUTS = [
     label: 'Shifts',
     sub: 'Till sessions',
     icon: 'time-outline' as const,
-    colors: ['#9F1239', '#E11D48'] as [string, string],
     route: '/(owner)/shifts',
   },
   {
@@ -353,7 +165,6 @@ const SHORTCUTS = [
     label: 'Reconciliation',
     sub: 'Cashiers & cash',
     icon: 'swap-horizontal-outline' as const,
-    colors: ['#334155', '#64748B'] as [string, string],
     route: '/(owner)/reconciliation',
   },
   {
@@ -361,7 +172,6 @@ const SHORTCUTS = [
     label: 'Expenses',
     sub: 'Track costs',
     icon: 'cash-outline' as const,
-    colors: ['#0F766E', '#14B8A6'] as [string, string],
     route: '/(owner)/expenses',
   },
   {
@@ -369,7 +179,6 @@ const SHORTCUTS = [
     label: 'All Sales',
     sub: 'View history',
     icon: 'cart-outline' as const,
-    colors: ['#1D4ED8', '#3B82F6'] as [string, string],
     route: '/(owner)/sales',
   },
   {
@@ -377,7 +186,6 @@ const SHORTCUTS = [
     label: 'Inventory',
     sub: 'Manage stock',
     icon: 'cube-outline' as const,
-    colors: ['#7C3AED', '#A78BFA'] as [string, string],
     route: '/(owner)/inventory',
   },
   {
@@ -385,7 +193,6 @@ const SHORTCUTS = [
     label: 'My Staff',
     sub: 'Team overview',
     icon: 'people-outline' as const,
-    colors: ['#C8932A', '#E0AC4C'] as [string, string],
     route: '/(owner)/staff',
   },
 ] as const;
@@ -396,7 +203,6 @@ const purchasesShortcut = (enabled: boolean) => ({
   // Says which it is, so a tile that opens a setup screen isn't a surprise.
   sub: enabled ? 'Stock buying' : 'Not set up',
   icon: 'cart-outline' as const,
-  colors: (enabled ? ['#0B5B54', '#0F766E'] : ['#64748B', '#94A3B8']) as [string, string],
   route: '/(owner)/purchases',
 });
 
@@ -417,72 +223,67 @@ interface QuickShortcutsProps {
 export function QuickShortcuts({ purchasing = 'hidden' }: QuickShortcutsProps) {
   const shortcuts = purchasing === 'hidden'
     ? SHORTCUTS
-    : [...SHORTCUTS.slice(0, 2), purchasesShortcut(purchasing === 'on'), ...SHORTCUTS.slice(2)];
+    : [...SHORTCUTS.slice(0, 3), purchasesShortcut(purchasing === 'on'), ...SHORTCUTS.slice(3)];
 
   return (
-    <Animated.View entering={FadeInDown.duration(380).delay(260)}>
-      <SectionHeader icon="grid-outline" title="Quick Access" />
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={CAROUSEL_BLEED}
-        contentContainerStyle={qs.scroll}
-      >
-        {shortcuts.map((s) => (
+    <View>
+      <SectionHeader icon="grid-outline" title="Reports & Tools" />
+      <View style={qs.grid}>
+        {shortcuts.map(({ id, route, icon, label, sub }) => (
           <AnimatedPressable
-            key={s.id}
-            onPress={() => router.push(s.route as never)}
+            key={id}
+            style={qs.card}
+            onPress={() => router.push(route as never)}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityHint={sub}
           >
-            <LinearGradient
-              colors={s.colors}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={[qs.card, Shadows.sm]}
-            >
-              <View style={qs.iconWrap}>
-                <Ionicons name={s.icon} size={20} color="rgba(255,255,255,0.9)" />
-              </View>
-              <Text style={qs.label}>{s.label}</Text>
-              <Text style={qs.sub}>{s.sub}</Text>
-            </LinearGradient>
+            <View style={qs.iconWrap}>
+              <Ionicons name={icon} size={18} color={Colors.primary} />
+            </View>
+            <Text style={qs.label}>{label}</Text>
+            <Text style={qs.sub}>{sub}</Text>
           </AnimatedPressable>
         ))}
-      </ScrollView>
-    </Animated.View>
+      </View>
+    </View>
   );
 }
 
 const qs = StyleSheet.create({
-  scroll: {
-    gap: Spacing.sm,
-    paddingHorizontal: SCREEN_GUTTER,
-    paddingBottom: Spacing.xs,
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: Spacing.sm,
   },
   card: {
-    width: 128,
+    width: '48.5%',
+    minHeight: 44,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
     borderRadius: BorderRadius.lg,
-    padding: Spacing.md,
-    gap: 3,
+    padding: Spacing.sm,
+    gap: Spacing.xs,
   },
   iconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: BorderRadius.md,
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    width: 32,
+    height: 32,
+    borderRadius: BorderRadius.sm,
+    backgroundColor: Colors.primarySubtle,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 6,
   },
   label: {
-    fontSize: 13,
+    fontSize: Typography.size.small,
     fontFamily: Typography.fontFamilySemiBold,
-    color: Colors.white,
-    letterSpacing: -0.1,
+    color: Colors.textPrimary,
   },
   sub: {
-    fontSize: 11,
-    color: 'rgba(255,255,255,0.75)',
+    fontSize: Typography.size.caption,
     fontFamily: Typography.fontFamily,
+    color: Colors.textSecondary,
   },
 });
 
@@ -503,7 +304,7 @@ export function TopProductsLeaderboard({ products, currency }: TopProductsProps)
   const totalRevenue = products.reduce((s, p) => s + p.revenue, 0);
 
   return (
-    <Animated.View entering={FadeInDown.duration(380).delay(320)}>
+    <View>
       <SectionHeader
         icon="trophy-outline"
         title="Top Products"
@@ -549,7 +350,7 @@ export function TopProductsLeaderboard({ products, currency }: TopProductsProps)
           })}
         </View>
       )}
-    </Animated.View>
+    </View>
   );
 }
 
@@ -666,7 +467,7 @@ export function StaffPerformanceSection({ staff, currency }: StaffSectionProps) 
   const totalSales = staff.reduce((s, m) => s + m.total, 0);
 
   return (
-    <Animated.View entering={FadeInDown.duration(380).delay(380)}>
+    <View>
       <SectionHeader
         icon="people-outline"
         title="Staff Performance"
@@ -715,7 +516,7 @@ export function StaffPerformanceSection({ staff, currency }: StaffSectionProps) 
           })}
         </View>
       )}
-    </Animated.View>
+    </View>
   );
 }
 
@@ -820,11 +621,11 @@ export function RatingsModule({ ratings }: RatingsProps) {
     ratings.avgStars >= 2 ? 'Fair' : 'Needs work';
 
   return (
-    <Animated.View entering={FadeInDown.duration(380).delay(440)}>
+    <View>
       <SectionHeader
         icon="star-outline"
         title="Customer Ratings"
-        subtitle="How customers rate their experience"
+        subtitle="All-time customer feedback"
       />
       {!hasData ? (
         <EmptyCard
@@ -914,7 +715,7 @@ export function RatingsModule({ ratings }: RatingsProps) {
           </AnimatedPressable>
         </View>
       )}
-    </Animated.View>
+    </View>
   );
 }
 
@@ -1084,11 +885,11 @@ export function StockIntelligence({ depletion }: StockIntelligenceProps) {
     (depletion.fastMovers.length > 0 || depletion.slowMovers.length > 0);
 
   return (
-    <Animated.View entering={FadeInDown.duration(380).delay(500)}>
+    <View>
       <SectionHeader
         icon="speedometer-outline"
         title="Stock Intelligence"
-        subtitle="Inventory velocity and stockout risk"
+        subtitle={depletion?.windowDays ? `Sales over the last ${depletion.windowDays} days` : undefined}
       />
       {!hasData ? (
         <EmptyCard
@@ -1173,7 +974,7 @@ export function StockIntelligence({ depletion }: StockIntelligenceProps) {
           )}
         </View>
       )}
-    </Animated.View>
+    </View>
   );
 }
 
@@ -1268,32 +1069,36 @@ interface RevenueBreakdownProps {
 }
 
 export function RevenueBreakdownCard({ summary, currency }: RevenueBreakdownProps) {
-  if (summary.totalRevenue <= 0) return null;
+  if (summary.totalRevenue <= 0 && summary.expenseTotal <= 0) return null;
 
-  const expensePct = Math.min((summary.expenseTotal / summary.totalRevenue) * 100, 100);
-  const profitPct = Math.max((summary.netProfit / summary.totalRevenue) * 100, 0);
+  const expensePct = summary.totalRevenue > 0
+    ? (summary.expenseTotal / summary.totalRevenue) * 100
+    : null;
+  const expenseWidth = Math.min(expensePct ?? 0, 100);
+  const profitPct = Math.max(100 - expenseWidth, 0);
   const profitNegative = summary.netProfit < 0;
 
   return (
-    <Animated.View entering={FadeInDown.duration(360).delay(100)}>
+    <View>
       <View style={[rb.card, Shadows.sm]}>
-        {/* stacked bar */}
-        <View style={rb.barWrap}>
-          {/* revenue full bar (background) */}
-          <View style={rb.barBg} />
-          {/* expenses portion — overlaid from left */}
-          {summary.expenseTotal > 0 && (
-            <View style={[rb.barExpense, { width: `${expensePct}%` }]} />
-          )}
-          {/* profit portion — fill from right */}
-          {!profitNegative && profitPct > 0 && (
-            <View style={[rb.barProfit, { width: `${profitPct}%` }]} />
-          )}
-          {/* midpoint divider if both exist */}
-          {summary.expenseTotal > 0 && !profitNegative && (
-            <View style={[rb.barDivider, { left: `${expensePct}%` }]} />
-          )}
-        </View>
+        {expensePct !== null && (
+          <View style={rb.barWrap}>
+            {/* revenue full bar (background) */}
+            <View style={rb.barBg} />
+            {/* expenses portion — overlaid from left */}
+            {summary.expenseTotal > 0 && (
+              <View style={[rb.barExpense, { width: `${expenseWidth}%` }]} />
+            )}
+            {/* profit portion — fill from right */}
+            {!profitNegative && profitPct > 0 && (
+              <View style={[rb.barProfit, { width: `${profitPct}%` }]} />
+            )}
+            {/* midpoint divider if both exist */}
+            {summary.expenseTotal > 0 && !profitNegative && (
+              <View style={[rb.barDivider, { left: `${expenseWidth}%` }]} />
+            )}
+          </View>
+        )}
 
         {/* metric columns */}
         <View style={rb.metricRow}>
@@ -1312,7 +1117,7 @@ export function RevenueBreakdownCard({ summary, currency }: RevenueBreakdownProp
                 <Text style={[rb.metricValue, { color: '#F97316' }]}>
                   -{formatCurrency(summary.expenseTotal, currency)}
                 </Text>
-                <Text style={rb.metricSub}>{expensePct.toFixed(0)}% of rev.</Text>
+                {expensePct !== null && <Text style={rb.metricSub}>{expensePct.toFixed(0)}% of sales</Text>}
               </View>
             </>
           )}
@@ -1320,17 +1125,14 @@ export function RevenueBreakdownCard({ summary, currency }: RevenueBreakdownProp
           <View style={rb.vDivider} />
           <View style={rb.metric}>
             <View style={[rb.dot, { backgroundColor: profitNegative ? Colors.danger : Colors.success }]} />
-            <Text style={rb.metricLabel}>Net Profit</Text>
+            <Text style={rb.metricLabel}>After Expenses</Text>
             <Text style={[rb.metricValue, { color: profitNegative ? Colors.danger : Colors.success }]}>
-              {profitNegative ? '-' : ''}{formatCurrency(Math.abs(summary.netProfit), currency)}
+              {formatCurrency(summary.netProfit, currency)}
             </Text>
-            {!profitNegative && (
-              <Text style={rb.metricSub}>{profitPct.toFixed(0)}% margin</Text>
-            )}
           </View>
         </View>
       </View>
-    </Animated.View>
+    </View>
   );
 }
 
@@ -1456,16 +1258,16 @@ export function PeakActivitySection({ series, currency, period }: PeakActivityPr
   );
   const totalTxns = series.reduce((s, b) => s + b.transactionCount, 0);
   const peakBucket = series[peakIndex];
-  const periodUnit = period === 'daily' ? 'hour' : 'day';
+  const periodUnit = { daily: 'day', weekly: 'week', monthly: 'month' }[period];
   const barCol = barColumnWidth(series);
   const chartWidth = series.length * barCol;
 
   return (
-    <Animated.View entering={FadeInDown.duration(380).delay(230)}>
+    <View>
       <SectionHeader
         icon="bar-chart-outline"
-        title="Activity Breakdown"
-        subtitle={`Sales by ${periodUnit} · ${totalTxns} transactions total`}
+        title="Sales History"
+        subtitle={`Sales by ${periodUnit} · ${totalTxns} sales across ${series.length} ${periodUnit}s`}
       />
       <View style={[pa.card, Shadows.sm]}>
         {/* peak callout strip */}
@@ -1490,10 +1292,15 @@ export function PeakActivitySection({ series, currency, period }: PeakActivityPr
         {/* bar chart */}
         <ScrollView
           horizontal
-          showsHorizontalScrollIndicator={false}
+          showsHorizontalScrollIndicator
           contentContainerStyle={pa.scrollContent}
         >
-          <View style={{ width: chartWidth }}>
+          <View
+            style={{ width: chartWidth }}
+            accessible
+            accessibilityRole="image"
+            accessibilityLabel={series.map((bucket) => `${bucket.label}: ${formatCurrency(bucket.total, currency)}, ${bucket.transactionCount} sales`).join('. ')}
+          >
             <Svg width={chartWidth} height={BAR_TOP_PAD + BAR_CHART_H + 2}>
               {/* grid lines at 50% and 100% */}
               {[0, 0.5].map((f) => (
@@ -1568,7 +1375,7 @@ export function PeakActivitySection({ series, currency, period }: PeakActivityPr
           </View>
         </ScrollView>
       </View>
-    </Animated.View>
+    </View>
   );
 }
 

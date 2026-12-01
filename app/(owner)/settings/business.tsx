@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTabBarHeight } from '@/hooks/useTabBarHeight';
 import { useAlert } from '@/context/AlertContext';
 import { useShopConfig } from '@/hooks/useShopConfig';
-import { updateShopConfig, uploadShopLogo } from '@/services/shop';
+import { updateShopConfig, uploadShopLogo, type ShopConfigResponse } from '@/services/shop';
 import { ShopSettingsForm } from '@/components/profile/ShopSettingsForm';
 import { SettingsCard, SettingsRow, SettingsSectionLabel } from '@/components/settings/SettingsRow';
 import { Colors } from '@/constants/Colors';
@@ -54,27 +54,30 @@ export default function BusinessSettingsScreen() {
   };
 
   const handlePickLogo = async () => {
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== 'granted') {
-      toast({ type: 'warning', message: 'Please allow access to your photo library to upload a logo.' });
-      return;
-    }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.8,
-    });
-    if (result.canceled || !result.assets?.length) return;
-    const asset = result.assets[0];
+    if (uploadingLogo) return;
     setUploadingLogo(true);
     try {
-      const { logoUrl } = await uploadShopLogo(asset.uri, asset.mimeType ?? 'image/jpeg');
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        toast({ type: 'warning', message: 'Please allow access to your photo library to upload a logo.' });
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 1,
+      });
+      if (result.canceled || !result.assets.length) return;
+      const { logoUrl } = await uploadShopLogo(result.assets[0]);
       setShopEdits((prev) => ({ ...prev, logoUrl }));
+      queryClient.setQueryData<ShopConfigResponse>(['shopConfig'], (previous) => previous
+        ? { ...previous, data: { ...previous.data, logoUrl } }
+        : previous);
       queryClient.invalidateQueries({ queryKey: ['shopConfig'] });
       toast({ type: 'success', message: 'Logo updated' });
     } catch (error: any) {
-      toast({ type: 'error', message: error.response?.data?.message || 'Could not upload logo' });
+      toast({ type: 'error', message: error.response?.data?.message || error.message || 'Could not upload logo' });
     } finally {
       setUploadingLogo(false);
     }

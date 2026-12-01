@@ -9,7 +9,7 @@ export interface ChatMessage {
 
 export interface SendChatMessageData {
   conversationId: string;
-  message: ChatMessage;
+  message: ChatMessage & { _id?: string };
   source: 'gemini' | 'fallback' | 'error';
 }
 
@@ -72,6 +72,10 @@ export const getConversation = async (
 ): Promise<PaginatedResponse<ConversationDetail>> => {
   const response = await api.get(`/ai/chat/conversations/${id}`, { params });
   return response.data;
+};
+
+export const reportChatMessage = async (conversationId: string, messageId: string): Promise<void> => {
+  await api.put(`/ai/chat/conversations/${conversationId}/messages/${messageId}/report`);
 };
 
 export const archiveConversation = async (id: string): Promise<ApiResponse<null>> => {

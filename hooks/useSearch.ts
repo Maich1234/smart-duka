@@ -1,7 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { useAuthStore } from '@/store/authStore';
+import { draftAccountKey } from '@/store/accountDraftStorage';
+
 const KEY_PREFIX = 'smart_duka_recent_';
+const SENSITIVE_SEARCHES = new Set(['payments', 'customers_directory', 'credit_customers', 'sales', 'staff']);
 const MAX_RECENT = 6;
 const DEBOUNCE_MS = 350;
 
@@ -21,16 +25,30 @@ const DEBOUNCE_MS = 350;
  *  isSearching — true when value is non-empty
  */
 export function useSearch(key: string) {
+  const account = useAuthStore((state) => draftAccountKey(state.user));
+  const legacyKey = `${KEY_PREFIX}${key}`;
+  const storageKey = account && !SENSITIVE_SEARCHES.has(key) ? `${legacyKey}:v2:${account}` : null;
   const [value, setValue] = useState('');
   const [query, setQuery] = useState('');
-  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [history, setHistory] = useState<{ key: string; terms: string[] } | null>(null);
+  const recentSearches = storageKey && history?.key === storageKey ? history.terms : [];
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    AsyncStorage.getItem(`${KEY_PREFIX}${key}`)
-      .then((raw) => { if (raw) setRecentSearches(JSON.parse(raw)); })
+    void AsyncStorage.removeItem(legacyKey).catch(() => {});
+    if (!storageKey) return;
+    let active = true;
+    AsyncStorage.getItem(storageKey)
+      .then((raw) => {
+        if (!active || !raw) return;
+        const terms: unknown = JSON.parse(raw);
+        if (Array.isArray(terms) && terms.every((term) => typeof term === 'string')) {
+          setHistory((current) => current?.key === storageKey ? current : { key: storageKey, terms });
+        }
+      })
       .catch(() => {});
-  }, [key]);
+    return () => { active = false; };
+  }, [storageKey, legacyKey]);
 
   useEffect(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -47,27 +65,21 @@ export function useSearch(key: string) {
   // directly, which this passes straight through.
   const effectiveQuery = value === '' ? '' : query;
 
-  const persistRecent = useCallback(
-    async (term: string, list: string[]) => {
-      await AsyncStorage.setItem(`${KEY_PREFIX}${key}`, JSON.stringify(list));
-    },
-    [key],
-  );
-
   const addToRecent = useCallback(
     (term: string) => {
       const t = term.trim();
-      if (!t) return;
-      setRecentSearches((prev) => {
-        const updated = [t, ...prev.filter((s) => s.toLowerCase() !== t.toLowerCase())].slice(0, MAX_RECENT);
-        persistRecent(t, updated);
-        return updated;
-      });
+      if (!storageKey || !t) return;
+      const updated = [t, ...recentSearches.filter((term) => term.toLowerCase() !== t.toLowerCase())].slice(0, MAX_RECENT);
+      setHistory({ key: storageKey, terms: updated });
+      void AsyncStorage.setItem(storageKey, JSON.stringify(updated)).catch(() => {});
     },
-    [persistRecent],
+    [storageKey, recentSearches],
   );
 
-  const onChange = useCallback((text: string) => setValue(text), []);
+  const onChange = useCallback((text: string) => {
+    if (!text) setQuery('');
+    setValue(text);
+  }, []);
 
   const onSubmit = useCallback(() => {
     if (value.trim()) {
@@ -86,9 +98,10 @@ export function useSearch(key: string) {
   );
 
   const clearRecent = useCallback(async () => {
-    setRecentSearches([]);
-    await AsyncStorage.removeItem(`${KEY_PREFIX}${key}`);
-  }, [key]);
+    if (!storageKey) return;
+    setHistory({ key: storageKey, terms: [] });
+    await AsyncStorage.removeItem(storageKey).catch(() => {});
+  }, [storageKey]);
 
   const clear = useCallback(() => {
     setValue('');

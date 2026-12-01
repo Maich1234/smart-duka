@@ -6,6 +6,7 @@ export const TYPE_ICON: Record<string, keyof typeof Ionicons.glyphMap> = {
   negative_stock_alert: 'alert-circle-outline',
   daily_sales_anomaly: 'trending-up-outline',
   daily_summary: 'bar-chart-outline',
+  payment_received: 'cash-outline',
   subscription_reminder: 'shield-checkmark-outline',
   shift_closed: 'time-outline',
   campaign: 'megaphone-outline',
@@ -22,6 +23,7 @@ export const TYPE_LABEL: Record<string, string> = {
   negative_stock_alert: 'Negative stock',
   daily_sales_anomaly: 'Sales alert',
   daily_summary: 'Daily summary',
+  payment_received: 'Payment received',
   subscription_reminder: 'Subscription',
   shift_closed: 'Shift',
   campaign: 'Announcement',
@@ -31,3 +33,9 @@ export const TYPE_LABEL: Record<string, string> = {
 
 export const iconForType = (type: string) => TYPE_ICON[type] ?? TYPE_ICON.general;
 export const labelForType = (type: string) => TYPE_LABEL[type] ?? TYPE_LABEL.general;
+
+export function subscriptionNotice(type: string | undefined) {
+  return type === 'subscription_reminder'
+    ? { title: 'Subscription status', body: 'There is an update to this shop’s subscription status.' }
+    : undefined;
+}

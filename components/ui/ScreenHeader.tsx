@@ -61,7 +61,7 @@ export const ScreenHeader: React.FC<ScreenHeaderProps> = ({
       <View style={styles.row}>
         {showBack ? <BackButton onPress={onBack} fallbackHref={fallbackHref} /> : null}
         <View style={styles.titleWrap}>
-          <Text style={styles.title} numberOfLines={1}>
+          <Text style={styles.title} accessibilityRole="header">
             {title}
           </Text>
           {subtitle ? (

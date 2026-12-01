@@ -1,5 +1,6 @@
+import { LoadingState } from '@/components/ui/LoadingState';
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TextInput, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { ScreenHeader } from '@/components/ui/ScreenHeader';
@@ -103,7 +104,7 @@ export const CustomerPickerScreen: React.FC<CustomerPickerScreenProps> = ({ onSe
 
   return (
     <View style={styles.flex}>
-      <ScreenHeader title="Who is this for?" />
+      <ScreenHeader title="Choose customer" />
 
       <View style={styles.searchWrap}>
         <View style={styles.searchRow}>
@@ -112,7 +113,7 @@ export const CustomerPickerScreen: React.FC<CustomerPickerScreenProps> = ({ onSe
             style={styles.searchInput}
             value={search}
             onChangeText={setSearch}
-            placeholder="Search by name or phone"
+            placeholder="Search customer name or phone"
             placeholderTextColor={Colors.textTertiary}
             autoFocus
             autoCorrect={false}
@@ -128,9 +129,7 @@ export const CustomerPickerScreen: React.FC<CustomerPickerScreenProps> = ({ onSe
       </View>
 
       {isLoading && !data ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={Colors.primary} />
-        </View>
+        <LoadingState />
       ) : isError ? (
         <View style={styles.centered}>
           <Text style={styles.emptyTitle}>Couldn&rsquo;t load customers</Text>

@@ -10,6 +10,7 @@ import {
   retryAllFailed,
   discardAllFailed,
   listFailedOperations,
+  hasQuarantinedQueueRows,
 } from '@/utils/offlineQueue';
 import { getLocalSalesSnapshot, saveLocalSale } from '@/utils/localSales';
 import { API_BASE_URL } from '@/constants/config';
@@ -46,6 +47,23 @@ describe('offlineQueue', () => {
 
   afterAll(() => {
     mock.restore();
+  });
+
+  it('keeps legacy rows out of sync, retry, and discard', async () => {
+    const db = getDb();
+    db.runSync(
+      `INSERT INTO offline_queue (id, user_id, idempotency_key, method, url, next_attempt_at, status, created_at)
+       VALUES ('legacy-unowned', NULL, 'old-key', 'POST', '/sales', 0, 'failed', 0),
+              ('legacy-adopted', ?, 'migrate:old-key', 'POST', '/sales', 0, 'pending', 0)`,
+      [USER_ID],
+    );
+    expect(hasQuarantinedQueueRows()).toBe(true);
+    expect(getPendingCount()).toBe(0);
+    expect(listFailedOperations()).toEqual([]);
+    await processQueue();
+    await discardAllFailed();
+    expect(mock.history.post).toHaveLength(0);
+    expect(db.getAllSync('SELECT id FROM offline_queue')).toHaveLength(2);
   });
 
   // ── Airplane mode ────────────────────────────────────────────────────────
@@ -89,14 +107,15 @@ describe('offlineQueue', () => {
       await processQueue();
       expect(getPendingCount()).toBe(1);
 
-      mock.onPost(`${API_BASE_URL}/sales`).reply(201, { success: true, data: { _id: 'server-1', invoiceNumber: 'INV-001' } });
+      mock.onPost(`${API_BASE_URL}/sales`).reply(201, { success: true, data: { _id: 'server-1', items: [], invoiceNumber: 'INV-001' } });
       __setState({ isConnected: true });
       await processQueue();
 
       expect(getPendingCount()).toBe(0);
       expect(mock.history.post.length).toBe(1);
-      // The local stand-in is gone — the server's record is now authoritative.
+      // The server receipt replaced the pending copy and can be reprinted offline.
       expect(getLocalSalesSnapshot(SHOP_ID).find((s) => s._id === localId)).toBeUndefined();
+      expect(getLocalSalesSnapshot(SHOP_ID).find((s) => s._id === 'server-1')?.localStatus).toBe('synced');
     });
 
     it('stops mid-drain the instant connectivity drops, leaving later rows pending', async () => {
@@ -109,7 +128,7 @@ describe('offlineQueue', () => {
         // The first item's request itself flips connectivity — simulates
         // losing signal mid-sync, not just between items.
         if (calls === 1) __setState({ isConnected: false });
-        return [201, { success: true, data: { _id: `server-${calls}` } }];
+        return [201, { success: true, data: { _id: `server-${calls}`, items: [] } }];
       });
 
       await processQueue();
@@ -119,7 +138,7 @@ describe('offlineQueue', () => {
     });
 
     it('a sale submitted mid-sync (reconnect race) is not skipped or duplicated', async () => {
-      mock.onPost(`${API_BASE_URL}/sales`).reply(201, { success: true, data: { _id: 'ok' } });
+      mock.onPost(`${API_BASE_URL}/sales`).reply(201, { success: true, data: { _id: 'ok', items: [] } });
 
       // Two triggers landing together (NetInfo reconnect + AppState resume) —
       // both call processQueue without awaiting each other, exactly as
@@ -142,7 +161,7 @@ describe('offlineQueue', () => {
       mock.onPost(`${API_BASE_URL}/sales`).reply(async () => {
         calls += 1;
         if (calls === 1) await firstResponseGate;
-        return [201, { success: true, data: { _id: `s${calls}` } }];
+        return [201, { success: true, data: { _id: `s${calls}`, items: [] } }];
       });
 
       enqueueSale([{ productId: 'p1', quantity: 1 }]);
@@ -178,7 +197,7 @@ describe('offlineQueue', () => {
       expect(getPendingCount()).toBe(3);
 
       let n = 0;
-      mock.onPost(`${API_BASE_URL}/sales`).reply(() => [201, { success: true, data: { _id: `s${n++}` } }]);
+      mock.onPost(`${API_BASE_URL}/sales`).reply(() => [201, { success: true, data: { _id: `s${n++}`, items: [] } }]);
       await processQueue();
 
       expect(mock.history.post.length).toBe(3);
@@ -205,7 +224,7 @@ describe('offlineQueue', () => {
       mock.onPost(`${API_BASE_URL}/sales`).reply(() => {
         attempts += 1;
         if (attempts === 1) return [500, { message: 'temporary' }];
-        return [201, { success: true, data: { _id: 'ok' } }];
+        return [201, { success: true, data: { _id: 'ok', items: [] } }];
       });
 
       await processQueue(); // attempt 1: 500 -> backoff, stays pending
@@ -277,7 +296,7 @@ describe('offlineQueue', () => {
       // fire-and-forget processQueue() (real production behaviour — an
       // immediate retry attempt, not just a status flip), so the 201 handler
       // must already be in place before that races off.
-      mock.onPost(`${API_BASE_URL}/sales`).reply(201, { success: true, data: { _id: 'ok' } });
+      mock.onPost(`${API_BASE_URL}/sales`).reply(201, { success: true, data: { _id: 'ok', items: [] } });
 
       const [failedOp] = listFailedOperations();
       const n = retryAllFailed([failedOp.id]);
@@ -327,7 +346,7 @@ describe('offlineQueue', () => {
       // "Restart": the offline_queue table is durable SQLite state, not
       // in-memory — nothing to do here except prove a fresh processQueue
       // pass (as would run from _layout.tsx on next launch) still finds it.
-      mock.onPost(`${API_BASE_URL}/sales`).reply(201, { success: true, data: { _id: 'ok' } });
+      mock.onPost(`${API_BASE_URL}/sales`).reply(201, { success: true, data: { _id: 'ok', items: [] } });
       __setState({ isConnected: true });
       await processQueue();
 
@@ -344,7 +363,7 @@ describe('offlineQueue', () => {
       let attempt = 0;
       mock.onPost(`${API_BASE_URL}/sales`).reply(() => {
         attempt += 1;
-        return attempt === 1 ? [401, { message: 'expired' }] : [201, { success: true, data: { _id: 'ok' } }];
+        return attempt === 1 ? [401, { message: 'expired' }] : [201, { success: true, data: { _id: 'ok', items: [] } }];
       });
       mock.onPost(`${API_BASE_URL}/auth/refresh`).reply(200, {
         data: { token: 'new-access-token', refreshToken: 'new-refresh-token' },
@@ -364,7 +383,7 @@ describe('offlineQueue', () => {
       enqueueSale([{ productId: 'p1', quantity: 1 }]);
       signIn({ _id: OTHER_USER_ID });
 
-      mock.onPost(`${API_BASE_URL}/sales`).reply(201, { success: true, data: { _id: 'ok' } });
+      mock.onPost(`${API_BASE_URL}/sales`).reply(201, { success: true, data: { _id: 'ok', items: [] } });
       await processQueue();
 
       expect(mock.history.post.length).toBe(0);

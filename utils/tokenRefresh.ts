@@ -32,6 +32,7 @@ export const refreshAuthToken = (): Promise<string | null> => {
         { refreshToken },
         { timeout: 12000, headers: { 'Content-Type': 'application/json' } }
       );
+      if (useAuthStore.getState().refreshToken !== refreshToken) return null;
       const data = res.data?.data;
       if (!data?.token || !data?.refreshToken) {
         useAuthStore.getState().setSessionExpired('expired');
@@ -46,6 +47,7 @@ export const refreshAuthToken = (): Promise<string | null> => {
       await useAuthStore.getState().setTokens(data.token, data.refreshToken);
       return data.token as string;
     } catch (err: any) {
+      if (useAuthStore.getState().refreshToken !== refreshToken) return null;
       if (err?.response) {
         // The server answered and said no — the session is genuinely dead.
         // SESSION_REVOKED_ELSEWHERE means another device logged into this

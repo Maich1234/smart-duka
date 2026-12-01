@@ -130,7 +130,7 @@ export const CreditOverviewScreen: React.FC = () => {
       />
       <ScrollView
         contentContainerStyle={{ paddingBottom: tabBarHeight + Spacing.xl }}
-        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} />}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} />}
       >
         <Animated.View entering={FadeInDown.duration(Motion.duration.slow)} style={styles.statsCard}>
           <StatFigure

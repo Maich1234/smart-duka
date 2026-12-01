@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accountDraftStorage } from './accountDraftStorage';
 
 /**
  * An STK push sent while converting a quotation to a sale, held locally so
@@ -21,7 +21,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
  */
 export interface PendingQuotationMpesaPayment {
   quotationId: string;
+  /** Empty until the server returns an ID for the saved request key. */
   transactionId: string;
+  requestKey?: string;
   shopId: string;
   phoneNumber: string;
   amount: number;
@@ -30,20 +32,26 @@ export interface PendingQuotationMpesaPayment {
 
 interface PendingQuotationMpesaState {
   payment: PendingQuotationMpesaPayment | null;
-  set: (payment: PendingQuotationMpesaPayment) => void;
-  clear: () => void;
+  set: (payment: PendingQuotationMpesaPayment) => Promise<void>;
+  clear: (transactionId?: string) => void;
 }
 
 export const usePendingQuotationMpesaStore = create<PendingQuotationMpesaState>()(
   persist(
     (set) => ({
       payment: null,
-      set: (payment) => set({ payment }),
-      clear: () => set({ payment: null }),
+      set: async (payment) => {
+        // Zustand persist forwards the account storage write promise.
+        await set({ payment });
+      },
+      clear: (transactionId) => set((state) =>
+        !transactionId || state.payment?.transactionId === transactionId ? { payment: null } : state,
+      ),
     }),
     {
       name: 'pending-quotation-mpesa-storage',
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: createJSONStorage(() => accountDraftStorage),
+      skipHydration: true,
     },
   ),
 );

@@ -32,6 +32,7 @@ interface TabConfig {
   activeIcon: keyof typeof Ionicons.glyphMap;
 }
 
+// Keep destinations registered in Tabs.Screen. Expo Router redirects routes with href: null.
 const TAB_CONFIGS: TabConfig[] = [
   { name: 'dashboard', label: 'Home',  icon: 'home-outline',   activeIcon: 'home' },
   { name: 'inventory', label: 'Stock', icon: 'cube-outline',   activeIcon: 'cube' },
@@ -120,19 +121,9 @@ const badgeStyles = StyleSheet.create({
   },
 });
 
-interface PremiumTabBarProps {
-  state: {
-    routes: { key: string; name: string }[];
-    index: number;
-  };
-  descriptors: Record<string, { options: { title?: string; href?: null } }>;
-  navigation: {
-    emit: (event: { type: string; target: string; canPreventDefault: boolean }) => { defaultPrevented: boolean };
-    navigate: (args: { name: string; merge: boolean }) => void;
-  };
-}
+type PremiumTabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 
-const PremiumTabBar: React.FC<PremiumTabBarProps> = ({ state, descriptors, navigation }) => {
+const PremiumTabBar: React.FC<PremiumTabBarProps> = ({ state, emitter, navigateToTab }) => {
   const insets = useSafeAreaInsets();
   const cart = useCartStore((s) => s.cart);
   const clearCart = useCartStore((s) => s.clearCart);
@@ -204,7 +195,7 @@ const PremiumTabBar: React.FC<PremiumTabBarProps> = ({ state, descriptors, navig
           const isFocused = route.name === activeRoute?.name;
 
           const onPress = () => {
-            const event = navigation.emit({
+            const event = emitter.emit({
               type: 'tabPress',
               target: route.key,
               canPreventDefault: true,
@@ -229,7 +220,7 @@ const PremiumTabBar: React.FC<PremiumTabBarProps> = ({ state, descriptors, navig
                       clearCart();
                       resetSaleFields();
                       haptics.light();
-                      navigation.navigate({ name: route.name, merge: true });
+                      navigateToTab(route.key);
                     },
                   },
                 ],
@@ -238,7 +229,7 @@ const PremiumTabBar: React.FC<PremiumTabBarProps> = ({ state, descriptors, navig
             }
 
             haptics.light();
-            navigation.navigate({ name: route.name, merge: true });
+            navigateToTab(route.key);
           };
 
           return (
@@ -277,13 +268,12 @@ export default function StaffLayout() {
 
   return (
     <Tabs
-      tabBar={(props) => <PremiumTabBar {...(props as unknown as PremiumTabBarProps)} />}
+      tabBar={(props) => <PremiumTabBar {...props} />}
       // See the owner layout: back has to return to the screen the cashier
       // came from, not to the home tab.
       backBehavior="history"
       screenOptions={{
         headerShown: true,
-        // See the owner layout: keeps blurred tabs from refetching on resume.
         freezeOnBlur: true,
         header: ({ route, options }) => (
           <ScreenHeader
@@ -300,28 +290,28 @@ export default function StaffLayout() {
       <Tabs.Screen name="profile"   options={{ title: 'Profile' }} />
       {/* The till's barcode scanner. Pushed from PosScreen's search bar,
           never reachable from the tab bar. */}
-      <Tabs.Screen name="scan" options={{ title: 'Scan Barcode', href: null, headerShown: false }} />
+      <Tabs.Screen name="scan" options={{ title: 'Scan Barcode', headerShown: false }} />
       {/* Draws its own ScreenHeader — it carries the Add Expense action. */}
-      <Tabs.Screen name="expenses"  options={{ title: 'Expenses', href: null, headerShown: false }} />
-      <Tabs.Screen name="purchases" options={{ title: 'Purchases', href: null, headerShown: false }} />
-      <Tabs.Screen name="notifications" options={{ title: 'Notifications', href: null }} />
-      <Tabs.Screen name="commission" options={{ title: 'My Commission', href: null }} />
+      <Tabs.Screen name="expenses"  options={{ title: 'Expenses', headerShown: false }} />
+      <Tabs.Screen name="purchases" options={{ title: 'Purchases', headerShown: false }} />
+      <Tabs.Screen name="notifications" options={{ title: 'Notifications' }} />
+      <Tabs.Screen name="commission" options={{ title: 'My Commission' }} />
       {/* Both nested-Stack destinations draw their own header
           (CustomerListScreen/CustomerAccountScreen/CustomerPickerScreen all
           render <ScreenHeader> themselves) — headerShown:false here matches
           the same convention "expenses"/"purchases" already use above, and
           without it the outer Tabs header and the inner ScreenHeader both
           rendered, stacking two bars with the same title. */}
-      <Tabs.Screen name="customers" options={{ title: 'Customers', href: null, headerShown: false }} />
-      <Tabs.Screen name="pick-credit-customer" options={{ title: 'Choose Customer', href: null, headerShown: false }} />
+      <Tabs.Screen name="customers" options={{ title: 'Customers', headerShown: false }} />
+      <Tabs.Screen name="pick-credit-customer" options={{ title: 'Choose Customer', headerShown: false }} />
       {/* The nested Stack at app/(staff)/quotations/_layout.tsx draws its own
           header (CreateQuotationScreen renders <ScreenHeader> itself) — same
           reason as "customers" above. */}
-      <Tabs.Screen name="quotations" options={{ title: 'Quotations', href: null, headerShown: false }} />
-      <Tabs.Screen name="refer" options={{ title: 'Refer & Earn', href: null }} />
-      <Tabs.Screen name="reconciliation" options={{ title: 'My Reconciliation', href: null }} />
-      <Tabs.Screen name="printer" options={{ title: 'Receipt Printer', href: null }} />
-      <Tabs.Screen name="close-account" options={{ title: 'Close Account', href: null }} />
+      <Tabs.Screen name="quotations" options={{ title: 'Quotations', headerShown: false }} />
+      <Tabs.Screen name="refer" options={{ title: 'Refer & Earn' }} />
+      <Tabs.Screen name="reconciliation" options={{ title: 'My Reconciliation' }} />
+      <Tabs.Screen name="printer" options={{ title: 'Receipt Printer' }} />
+      <Tabs.Screen name="close-account" options={{ title: 'Close Account' }} />
     </Tabs>
   );
 }

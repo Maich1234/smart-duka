@@ -269,7 +269,7 @@ export function PurchaseHistoryScreen() {
         refreshControl={
           <RefreshControl
             refreshing={isRefetching}
-            onRefresh={refetch}
+            onRefresh={() => { void refetch(); }}
             tintColor={Colors.primary}
             colors={[Colors.primary]}
           />

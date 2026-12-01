@@ -67,8 +67,10 @@ export const SaleDetailsModal: React.FC<SaleDetailsModalProps> = ({
       if (outcome.fallbackReason) {
         toast({ type: 'warning', message: `${outcome.fallbackReason} Using the system printer instead.` });
       }
-    } catch {
-      // Likely the user dismissed the system print sheet — not a real failure.
+    } catch (error) {
+      if (!/cancell?ed/i.test(error instanceof Error ? error.message : '')) {
+        toast({ type: 'error', message: 'Could not open the receipt output. Retry or choose Share receipt PDF.' });
+      }
     } finally {
       setPrinting(null);
     }
@@ -124,6 +126,15 @@ export const SaleDetailsModal: React.FC<SaleDetailsModalProps> = ({
           </View>
         )}
 
+        {sale.mpesaVerificationStatus === 'unverified' && (
+          <View style={styles.pendingBanner}>
+            <Ionicons name="alert-circle-outline" size={14} color="#B45309" />
+            <Text style={styles.pendingBannerText}>
+              M-Pesa receipt awaiting verification. Check it against the M-Pesa statement.
+            </Text>
+          </View>
+        )}
+
         <ReceiptPreview sale={sale} shopName={shopName} shopPhone={shopPhone} currency={currency} thankYouNote={thankYouNote} logoUrl={logoUrl} motto={motto} />
 
         {canRefund && !isSettled && onRefund && (
@@ -161,9 +172,17 @@ export const SaleDetailsModal: React.FC<SaleDetailsModalProps> = ({
           />
         </View>
 
+        <Button
+          title="Share receipt PDF"
+          variant="ghost"
+          onPress={() => handlePrint('pdf')}
+          disabled={busy}
+          loading={printing === 'pdf'}
+          style={styles.voidBtn}
+        />
         {printer && (
           <Button
-            title="System printer / PDF"
+            title="System printer"
             variant="ghost"
             onPress={() => handlePrint('system')}
             disabled={busy}

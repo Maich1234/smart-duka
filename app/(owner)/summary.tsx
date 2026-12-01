@@ -4,7 +4,7 @@ import Animated, { FadeInUp, FadeInDown } from 'react-native-reanimated';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams } from 'expo-router';
-import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { AnimatedPressable } from '@/components/ui/AnimatedPressable';
 import { QueryError } from '@/components/ui/QueryError';
 import { ListSkeleton } from '@/components/ui/ListSkeleton';
@@ -52,7 +52,7 @@ const StatTile: React.FC<{
 
 const Section: React.FC<{ title: string; delay?: number; children: React.ReactNode }> = ({ title, delay = 0, children }) => (
   <Animated.View entering={FadeInUp.duration(380).delay(delay)} style={styles.section}>
-    <Text style={styles.sectionTitle}>{title}</Text>
+    <Text style={styles.sectionTitle} accessibilityRole="header">{title}</Text>
     {children}
   </Animated.View>
 );
@@ -68,10 +68,6 @@ export default function DailySummaryScreen() {
   const { data, isLoading, isError, isRefetching, refetch } = useQuery({
     queryKey: ['dailySummary', date],
     queryFn: () => getDailySummary(date),
-    // Keep showing the current day's summary while the next day loads,
-    // instead of the whole body dropping to a skeleton on every tap of the
-    // day switcher.
-    placeholderData: keepPreviousData,
   });
 
   const summary = data?.data;
@@ -100,7 +96,7 @@ export default function DailySummaryScreen() {
       contentContainerStyle={[styles.content, { paddingBottom: tabBarHeight + Spacing.lg }]}
       showsVerticalScrollIndicator={false}
       refreshControl={
-        <RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} colors={[Colors.primary]} />
+        <RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} colors={[Colors.primary]} />
       }
     >
       {/* Day switcher */}
@@ -108,7 +104,7 @@ export default function DailySummaryScreen() {
         <AnimatedPressable onPress={() => changeDay(-1)} style={styles.dayBtn} accessibilityRole="button" accessibilityLabel="Previous day">
           <Ionicons name="chevron-back" size={18} color={Colors.textSecondary} />
         </AnimatedPressable>
-        <View style={styles.dayCenter}>
+        <View style={styles.dayCenter} accessibilityLiveRegion="polite">
           <Text style={styles.dayTitle}>{dayLabel(date)}</Text>
           <Text style={styles.dayDate}>{date}</Text>
         </View>
@@ -118,6 +114,7 @@ export default function DailySummaryScreen() {
           style={[styles.dayBtn, date >= today && styles.dayBtnDisabled]}
           accessibilityRole="button"
           accessibilityLabel="Next day"
+          accessibilityState={{ disabled: date >= today }}
         >
           <Ionicons name="chevron-forward" size={18} color={date >= today ? Colors.textDisabled : Colors.textSecondary} />
         </AnimatedPressable>
@@ -162,7 +159,7 @@ export default function DailySummaryScreen() {
                 <View key={bar.key} style={styles.barRow}>
                   <Text style={styles.barLabel}>{bar.key}</Text>
                   <View style={styles.barTrack}>
-                    <View style={[styles.barFill, { width: `${Math.max(2, bar.fraction * 100)}%`, backgroundColor: bar.color }]} />
+                    <View style={[styles.barFill, { width: `${bar.fraction * 100}%`, backgroundColor: bar.color }]} />
                   </View>
                   <Text style={styles.barValue}>{formatCurrency(bar.value)}</Text>
                 </View>
@@ -284,9 +281,9 @@ const styles = StyleSheet.create({
   content: { padding: Spacing.md },
   dayRow: { flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.md },
   dayBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,

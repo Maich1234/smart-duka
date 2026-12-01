@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Button } from '../ui/Button';
 import { BottomSheet, SheetFooter } from '../ui/BottomSheet';
-import { iconForType, labelForType } from './notificationMeta';
+import { iconForType, labelForType, subscriptionNotice } from './notificationMeta';
 import type { AppNotification } from '@/services/notificationInbox';
 import { formatDateTime } from '@/utils/formatters';
 import { openWebPage } from '@/utils/openWebPage';
@@ -31,6 +31,8 @@ export const NotificationDetailSheet: React.FC<NotificationDetailSheetProps> = (
   notification,
 }) => {
   if (!notification) return null;
+  const status = subscriptionNotice(notification.type);
+  const actionUrl = status ? undefined : notification.data?.actionUrl;
 
   return (
     <BottomSheet
@@ -54,13 +56,13 @@ export const NotificationDetailSheet: React.FC<NotificationDetailSheetProps> = (
           </View>
         </View>
 
-        <Text style={styles.title} selectable>{notification.title}</Text>
-        <Text style={styles.body} selectable>{notification.body}</Text>
+        <Text style={styles.title} selectable>{status?.title ?? notification.title}</Text>
+        <Text style={styles.body} selectable>{status?.body ?? notification.body}</Text>
 
-        {notification.data?.actionUrl ? (
+        {actionUrl ? (
           <Button
-            title={notification.type === 'subscription_reminder' ? 'Pay now' : 'Open'}
-            onPress={() => openWebPage(notification.data!.actionUrl!)}
+            title="Open"
+            onPress={() => openWebPage(actionUrl)}
             style={styles.actionBtn}
           />
         ) : null}

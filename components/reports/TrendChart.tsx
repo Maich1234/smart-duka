@@ -1,9 +1,10 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, useWindowDimensions } from 'react-native';
 import Svg, { Path, Circle, Line, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
 import { Colors } from '@/constants/Colors';
 import { Typography } from '@/constants/Typography';
 import { Spacing } from '@/constants/Spacing';
+import { formatCurrency } from '@/utils/formatters';
 /**
  * The minimum a bucket needs to be plottable. Deliberately narrower than
  * ReportBucket (which it structurally accepts) so the purchase-analytics
@@ -18,11 +19,11 @@ export interface TrendPoint {
 
 interface TrendChartProps {
   series: TrendPoint[];
+  currency?: string;
   /** Shown when every bucket is zero — this chart isn't only sales any more. */
   emptyMessage?: string;
 }
 
-const COLUMN_WIDTH = 56;
 const CHART_HEIGHT = 120;
 const TOP_PADDING = 32;
 
@@ -67,8 +68,10 @@ const smoothLinePath = (points: Point[]): string => {
  */
 export const TrendChart: React.FC<TrendChartProps> = ({
   series,
+  currency,
   emptyMessage = 'No sales in this period',
 }) => {
+  const { fontScale } = useWindowDimensions();
   const hasData = series.some((b) => b.total > 0);
 
   if (!hasData) {
@@ -85,11 +88,13 @@ export const TrendChart: React.FC<TrendChartProps> = ({
     0
   );
 
-  const chartWidth = series.length * COLUMN_WIDTH;
+  const longestLabel = Math.max(...series.map(({ label }) => label.length));
+  const columnWidth = Math.max(56, Math.ceil(longestLabel * Typography.size.caption * 0.6 * fontScale) + Spacing.sm);
+  const chartWidth = series.length * columnWidth;
   const baselineY = TOP_PADDING + CHART_HEIGHT;
 
   const points: Point[] = series.map((bucket, i) => ({
-    x: i * COLUMN_WIDTH + COLUMN_WIDTH / 2,
+    x: i * columnWidth + columnWidth / 2,
     y: TOP_PADDING + (1 - bucket.total / maxTotal) * CHART_HEIGHT,
   }));
 
@@ -99,10 +104,15 @@ export const TrendChart: React.FC<TrendChartProps> = ({
 
   return (
     <View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        <View style={{ width: chartWidth }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator>
+        <View
+          style={{ width: chartWidth }}
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel={series.map((bucket) => `${bucket.label}: ${formatCurrency(bucket.total, currency)}`).join('. ')}
+        >
           <View style={styles.peakLabelLayer}>
-            <View style={[styles.peakLabelWrap, { left: peakPoint.x - COLUMN_WIDTH / 2 }]}>
+            <View style={[styles.peakLabelWrap, { left: peakPoint.x - columnWidth / 2, width: columnWidth }]}>
               <Text style={styles.peakLabel} numberOfLines={1}>
                 {compactNumber(series[peakIndex].total)}
               </Text>
@@ -143,7 +153,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({
 
           <View style={styles.labelRow}>
             {series.map((bucket, i) => (
-              <View key={bucket.date} style={styles.labelCol}>
+              <View key={bucket.date} style={[styles.labelCol, { width: columnWidth }]}>
                 <Text style={[styles.label, i === peakIndex && styles.labelPeak]} numberOfLines={1}>
                   {bucket.label}
                 </Text>
@@ -158,14 +168,14 @@ export const TrendChart: React.FC<TrendChartProps> = ({
 
 const styles = StyleSheet.create({
   peakLabelLayer: { height: 0 },
-  peakLabelWrap: { position: 'absolute', top: 0, width: COLUMN_WIDTH, alignItems: 'center', zIndex: 1 },
+  peakLabelWrap: { position: 'absolute', top: 0, alignItems: 'center', zIndex: 1 },
   peakLabel: {
     fontSize: Typography.size.caption,
     fontFamily: Typography.fontFamilySemiBold,
     color: Colors.accentDark,
   },
   labelRow: { flexDirection: 'row' },
-  labelCol: { width: COLUMN_WIDTH, alignItems: 'center' },
+  labelCol: { alignItems: 'center' },
   label: {
     fontSize: Typography.size.caption,
     color: Colors.textSecondary,

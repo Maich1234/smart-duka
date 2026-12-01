@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, Switch } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { AnimatedPressable } from '@/components/ui/AnimatedPressable';
+import { useAlert } from '@/context/AlertContext';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { openHelp } from '@/utils/openHelp';
 import { Colors } from '@/constants/Colors';
@@ -10,7 +11,7 @@ import { Typography } from '@/constants/Typography';
 import { Spacing } from '@/constants/Spacing';
 import type { AiAccessState } from '@/hooks/useAiAccess';
 
-interface DukanaAiSectionProps {
+interface DuQanaAiSectionProps {
   state: AiAccessState;
   aiEnabled: boolean;
   toggling: boolean;
@@ -23,13 +24,29 @@ interface DukanaAiSectionProps {
  * PREFERENCES toggles, since this one combines subscription-gated upsell
  * with an owner opt-in/out once subscribed (see hooks/useAiAccess.ts).
  */
-export function DukanaAiSection({ state, aiEnabled, toggling, loadingShop, onToggle }: DukanaAiSectionProps) {
+export function DuQanaAiSection({ state, aiEnabled, toggling, loadingShop, onToggle }: DuQanaAiSectionProps) {
   const [showPrivacy, setShowPrivacy] = useState(false);
-  const isSubscribed = state === 'disabled' || state === 'enabled';
+  const { alert } = useAlert();
+  const toggle = (enabled: boolean) => {
+    if (!enabled) {
+      onToggle(false);
+      return;
+    }
+    alert({
+      type: 'confirm',
+      title: 'Share data with Google Gemini?',
+      message: 'Duqana sends your chat messages and relevant shop data, such as sales, inventory, expenses, and staff performance, to Google Gemini to generate answers and insights. Duqana stores chat history so you can revisit it. Avoid entering personal information in chat. You can turn AI off in Settings.',
+      buttons: [
+        { label: 'Cancel', variant: 'ghost' },
+        { label: 'Enable AI', onPress: () => onToggle(true) },
+      ],
+    });
+  };
+  const canManageAi = aiEnabled || state === 'disabled' || state === 'enabled';
 
   return (
     <View style={s.card}>
-      {!isSubscribed ? (
+      {!canManageAi ? (
         <AnimatedPressable
           style={s.row}
           onPress={() => router.push('/(owner)/subscription')}
@@ -57,7 +74,8 @@ export function DukanaAiSection({ state, aiEnabled, toggling, loadingShop, onTog
             </View>
             <Switch
               value={aiEnabled}
-              onValueChange={onToggle}
+              onValueChange={toggle}
+              accessibilityLabel="Enable Duqana AI"
               disabled={toggling || loadingShop}
               trackColor={{ false: Colors.border, true: Colors.primaryLight }}
               thumbColor={aiEnabled ? Colors.primary : Colors.textTertiary}
@@ -88,7 +106,7 @@ export function DukanaAiSection({ state, aiEnabled, toggling, loadingShop, onTog
 
       <AnimatedPressable
         style={s.row}
-        onPress={() => openHelp('smart-duka-ai')}
+        onPress={() => openHelp('duqana-ai')}
         accessibilityRole="button"
         accessibilityLabel="Help with DuQana AI"
       >
@@ -105,11 +123,11 @@ export function DukanaAiSection({ state, aiEnabled, toggling, loadingShop, onTog
       <BottomSheet visible={showPrivacy} onClose={() => setShowPrivacy(false)}>
         <Text style={p.title}>DuQana AI & your data</Text>
         <Text style={p.body}>
-          DuQana AI (powered by Google Gemini) reads a summary of your shop&apos;s sales, inventory, expenses, and aggregated staff performance to answer questions and generate insights. It never sees customer personal data.
+          DuQana AI (powered by Google Gemini) reads a summary of your shop&apos;s sales, inventory, expenses, and aggregated staff performance to answer questions and generate insights. Your chat messages are also sent to Gemini. Avoid entering personal information in chat.
           {'\n\n'}
           Conversations are stored securely and linked to your shop so you can revisit them later.
           {'\n\n'}
-          Turning this off stops all Gemini processing for your shop immediately.
+          Turning AI off prevents new Gemini requests for your shop.
         </Text>
       </BottomSheet>
     </View>

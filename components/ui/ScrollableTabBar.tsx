@@ -76,7 +76,7 @@ export const ScrollableTabBar: React.FC<ScrollableTabBarProps> = ({
   progress,
   accessibilityLabel = 'Sections',
 }) => {
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [contentWidth, setContentWidth] = useState(0);
 

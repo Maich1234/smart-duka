@@ -220,9 +220,10 @@ export default function ForgotPasswordScreen() {
                   error={error?.message}
                   autoCapitalize="none"
                   keyboardType="email-address"
+                  autoComplete="email"
                   leftIcon="mail-outline"
                   returnKeyType="done"
-                  onSubmitEditing={emailForm.handleSubmit(handleRequestOtp)}
+                  onSubmitEditing={() => { void emailForm.handleSubmit(handleRequestOtp)(); }}
                 />
               )}
             />
@@ -290,6 +291,7 @@ export default function ForgotPasswordScreen() {
                   onChangeText={onChange}
                   error={error?.message}
                   secureTextEntry
+                  autoComplete="new-password"
                   returnKeyType="next"
                 />
               )}
@@ -306,8 +308,9 @@ export default function ForgotPasswordScreen() {
                   onChangeText={onChange}
                   error={error?.message}
                   secureTextEntry
+                  autoComplete="new-password"
                   returnKeyType="done"
-                  onSubmitEditing={resetForm.handleSubmit(handleResetPassword)}
+                  onSubmitEditing={() => { void resetForm.handleSubmit(handleResetPassword)(); }}
                 />
               )}
             />

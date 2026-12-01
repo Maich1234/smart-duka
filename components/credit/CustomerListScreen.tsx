@@ -164,7 +164,7 @@ export const CustomerListScreen: React.FC<CustomerListScreenProps> = ({ basePath
           data={customers}
           keyExtractor={(item) => item._id}
           contentContainerStyle={{ paddingBottom: tabBarHeight + Spacing.xl }}
-          refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} />}
+          refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} />}
           onEndReached={() => { if (hasNextPage) fetchNextPage(); }}
           onEndReachedThreshold={0.4}
           ListFooterComponent={<ListFooterLoader loading={isFetchingNextPage} />}

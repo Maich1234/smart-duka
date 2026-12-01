@@ -199,7 +199,7 @@ export default function OnboardingSignup() {
               secureTextEntry
               error={errors.confirmPassword?.message}
               returnKeyType="done"
-              onSubmitEditing={handleSubmit(onSubmit)}
+              onSubmitEditing={() => { void handleSubmit(onSubmit)(); }}
               autoComplete="new-password"
               textContentType="newPassword"
             />

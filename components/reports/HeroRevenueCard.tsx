@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, LayoutChangeEvent } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import Animated, { FadeInDown } from 'react-native-reanimated';
 import Svg, {
   Path,
   Circle,
@@ -19,35 +18,12 @@ import { BorderRadius } from '@/constants/BorderRadius';
 import { Shadows } from '@/constants/Shadows';
 import { formatCurrency } from '@/utils/formatters';
 
-// ─── count-up animation ───────────────────────────────────────────────────────
-
-function useCountUp(target: number, duration = 1000): number {
-  const [current, setCurrent] = useState(0);
-  useEffect(() => {
-    // A zero target has nothing to animate; the return below derives it.
-    if (target === 0) return;
-    let rafId: number;
-    let startTime: number | null = null;
-    const tick = (ts: number) => {
-      if (startTime === null) startTime = ts;
-      const t = Math.min((ts - startTime) / duration, 1);
-      const eased = 1 - Math.pow(1 - t, 3); // ease-out cubic
-      setCurrent(Math.round(target * eased));
-      if (t < 1) rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [target, duration]);
-  // Derived, not stored: a zero target short-circuits to 0 so the effect
-  // above never has to set it synchronously.
-  return target === 0 ? 0 : current;
-}
-
 // ─── embedded mini chart ──────────────────────────────────────────────────────
 
 const CHART_H = 104;
 const CHART_TOP = 16;
 const LABEL_H = 22;
+const LABEL_W = 84;
 
 function smoothPath(pts: { x: number; y: number }[]): string {
   if (pts.length === 0) return '';
@@ -89,10 +65,10 @@ function MiniChart({ series }: { series: ReportBucket[] }) {
   );
   const n = series.length;
 
-  // spread points across full chart width
-  const xStep = n > 1 ? chartW / (n - 1) : chartW / 2;
+  const inset = Math.min(7, chartW / 2);
+  const xStep = n > 1 ? (chartW - inset * 2) / (n - 1) : 0;
   const pts = series.map((b, i) => ({
-    x: n > 1 && i === n - 1 ? chartW : i * xStep,
+    x: n === 1 ? chartW / 2 : inset + i * xStep,
     y: CHART_TOP + (1 - b.total / maxVal) * CHART_H,
   }));
 
@@ -102,10 +78,9 @@ function MiniChart({ series }: { series: ReportBucket[] }) {
     ? `${line} L ${pts[pts.length - 1].x} ${baseline} L ${pts[0].x} ${baseline} Z`
     : '';
 
-  // show labels for first, middle, peak, last (deduplicated)
-  const showSet = new Set(
-    [0, Math.floor(n / 2), peakIdx, n - 1].filter((i) => i >= 0 && i < n),
-  );
+  const labelIndices = new Set([0, n - 1]);
+  if (chartW >= LABEL_W * 3) labelIndices.add(Math.floor(n / 2));
+  const labelWidth = Math.min(LABEL_W, chartW / labelIndices.size);
 
   return (
     <View onLayout={onLayout}>
@@ -148,17 +123,21 @@ function MiniChart({ series }: { series: ReportBucket[] }) {
           {/* label row */}
           <View style={{ height: LABEL_H, position: 'relative' }}>
             {series.map((b, i) =>
-              showSet.has(i) ? (
+              labelIndices.has(i) ? (
                 <Text
                   key={b.date}
                   numberOfLines={1}
                   style={[
                     chart.label,
-                    { position: 'absolute', left: pts[i].x - 22, width: 44 },
+                    {
+                      position: 'absolute',
+                      left: Math.max(0, Math.min(pts[i].x - labelWidth / 2, chartW - labelWidth)),
+                      width: labelWidth,
+                    },
                     i === peakIdx && chart.labelPeak,
                   ]}
                 >
-                  {b.label}
+                  {b.label.replace(/^Wk of /, '')}
                 </Text>
               ) : null,
             )}
@@ -196,19 +175,8 @@ const chart = StyleSheet.create({
   },
 });
 
-// ─── trend computation ────────────────────────────────────────────────────────
-
-function computeTrend(series: ReportBucket[]): number | null {
-  if (series.length < 4) return null;
-  const mid = Math.floor(series.length / 2);
-  const first = series.slice(0, mid).reduce((s, b) => s + b.total, 0);
-  const second = series.slice(mid).reduce((s, b) => s + b.total, 0);
-  if (first === 0) return null;
-  return ((second - first) / first) * 100;
-}
-
 const PERIOD_LABEL: Record<ReportPeriod, string> = {
-  daily: "Today's Performance",
+  daily: 'Today',
   weekly: 'This Week',
   monthly: 'This Month',
 };
@@ -223,22 +191,21 @@ interface Props {
 }
 
 export const HeroRevenueCard: React.FC<Props> = ({ summary, series, currency, period }) => {
-  const animRevenue = useCountUp(summary.totalRevenue);
-  const trend = computeTrend(series);
-  const profitMargin =
-    summary.totalRevenue > 0
-      ? (summary.netProfit / summary.totalRevenue) * 100
-      : 0;
-
-  const totalPay = summary.cashTotal + summary.mpesaTotal;
-  const cashPct = totalPay > 0 ? (summary.cashTotal / totalPay) * 100 : 50;
-  const mpesaPct = 100 - cashPct;
+  const { totalRevenue, cashTotal, mpesaTotal } = summary;
+  const otherTotal = Math.max(0, totalRevenue - cashTotal - mpesaTotal);
+  const paymentSources: { label: string; amount: number; color: string }[] = [
+    { label: 'Cash', amount: cashTotal, color: Colors.success },
+    { label: 'M-Pesa', amount: mpesaTotal, color: Colors.info },
+  ];
+  // A small tolerance avoids displaying an Other row for rounding noise.
+  if (otherTotal >= 0.01) {
+    paymentSources.push({ label: 'Other', amount: otherTotal, color: Colors.textSecondary });
+  }
 
   const isProfitPos = summary.netProfit >= 0;
-  const isTrendUp = trend !== null && trend >= 0;
 
   return (
-    <Animated.View entering={FadeInDown.duration(420).delay(80)} style={[styles.card, Shadows.lg]}>
+    <View style={[styles.card, Shadows.sm]}>
       <LinearGradient
         colors={['#E8F5F3', '#F2FAF9', '#FAFFFE']}
         locations={[0, 0.45, 1]}
@@ -250,40 +217,14 @@ export const HeroRevenueCard: React.FC<Props> = ({ summary, series, currency, pe
         <View style={styles.topRow}>
           <View>
             <Text style={styles.periodLabel}>{PERIOD_LABEL[period]}</Text>
-            <Text style={styles.revenueLabel}>Total Revenue</Text>
+            <Text style={styles.revenueLabel} accessibilityRole="header">Total Revenue</Text>
           </View>
-          {trend !== null && (
-            <View style={[styles.trendBadge, isTrendUp ? styles.trendPos : styles.trendNeg]}>
-              <Ionicons
-                name={isTrendUp ? 'trending-up' : 'trending-down'}
-                size={13}
-                color={isTrendUp ? Colors.success : Colors.danger}
-              />
-              <Text style={[styles.trendText, isTrendUp ? styles.trendPosText : styles.trendNegText]}>
-                {Math.abs(trend).toFixed(1)}%
-              </Text>
-            </View>
-          )}
         </View>
 
         {/* ── main value ──────────────────────────────────────────────── */}
-        <Text style={styles.revenueValue} adjustsFontSizeToFit minimumFontScale={0.72} numberOfLines={1}>
-          {formatCurrency(animRevenue, currency)}
+        <Text style={styles.revenueValue}>
+          {formatCurrency(totalRevenue, currency)}
         </Text>
-
-        {/* ── margin pill ─────────────────────────────────────────────── */}
-        <View style={styles.marginRow}>
-          <View style={[styles.marginBadge, isProfitPos ? styles.marginPos : styles.marginNeg]}>
-            <Ionicons
-              name={isProfitPos ? 'arrow-up' : 'arrow-down'}
-              size={10}
-              color={isProfitPos ? Colors.success : Colors.danger}
-            />
-            <Text style={[styles.marginText, isProfitPos ? styles.marginPosText : styles.marginNegText]}>
-              {Math.abs(profitMargin).toFixed(1)}% margin
-            </Text>
-          </View>
-        </View>
 
         {/* ── sub-metrics ─────────────────────────────────────────────── */}
         <View style={styles.metricGrid}>
@@ -299,7 +240,7 @@ export const HeroRevenueCard: React.FC<Props> = ({ summary, series, currency, pe
             <View style={[styles.metricIcon, { backgroundColor: Colors.accentSubtle }]}>
               <Ionicons name="stats-chart-outline" size={13} color={Colors.accent} />
             </View>
-            <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+            <Text style={styles.metricValue}>
               {formatCurrency(summary.averageSale, currency)}
             </Text>
             <Text style={styles.metricLabel}>Avg. Sale</Text>
@@ -320,13 +261,10 @@ export const HeroRevenueCard: React.FC<Props> = ({ summary, series, currency, pe
             </View>
             <Text
               style={[styles.metricValue, isProfitPos ? styles.profitPos : styles.profitNeg]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.7}
             >
               {formatCurrency(summary.netProfit, currency)}
             </Text>
-            <Text style={styles.metricLabel}>Net Profit</Text>
+            <Text style={styles.metricLabel}>After Expenses</Text>
           </View>
         </View>
 
@@ -334,46 +272,29 @@ export const HeroRevenueCard: React.FC<Props> = ({ summary, series, currency, pe
         <View style={styles.divider} />
 
         {/* ── payment sources ─────────────────────────────────────────── */}
-        <Text style={styles.sectionMini}>Revenue Sources</Text>
-
-        <View style={styles.payRow}>
-          <View style={[styles.payDot, { backgroundColor: Colors.success }]} />
-          <Text style={styles.payName}>Cash</Text>
-          <View style={styles.payTrack}>
-            <View
-              style={[
+        <Text style={styles.sectionMini}>Revenue by Payment Method</Text>
+        {paymentSources.map(({ label, amount, color }) => (
+          <View key={label} style={styles.payRow}>
+            <View style={[styles.payDot, { backgroundColor: color }]} />
+            <Text style={styles.payName}>{label}</Text>
+            <View style={styles.payTrack}>
+              <View style={[
                 styles.payFill,
-                { width: `${Math.max(cashPct, 2)}%`, backgroundColor: Colors.success },
-              ]}
-            />
+                { width: `${totalRevenue > 0 ? Math.min(amount / totalRevenue * 100, 100) : 0}%`, backgroundColor: color },
+              ]} />
+            </View>
+            <Text style={styles.payAmt}>{formatCurrency(amount, currency)}</Text>
           </View>
-          <Text style={styles.payAmt} numberOfLines={1}>
-            {formatCurrency(summary.cashTotal, currency)}
-          </Text>
-        </View>
-
-        <View style={[styles.payRow, { marginTop: Spacing.sm }]}>
-          <View style={[styles.payDot, { backgroundColor: Colors.info }]} />
-          <Text style={styles.payName}>M-Pesa</Text>
-          <View style={styles.payTrack}>
-            <View
-              style={[
-                styles.payFill,
-                { width: `${Math.max(mpesaPct, 2)}%`, backgroundColor: Colors.info },
-              ]}
-            />
-          </View>
-          <Text style={styles.payAmt} numberOfLines={1}>
-            {formatCurrency(summary.mpesaTotal, currency)}
-          </Text>
-        </View>
+        ))}
 
         {/* ── chart ───────────────────────────────────────────────────── */}
         <View style={styles.divider} />
         <Text style={[styles.sectionMini, { marginBottom: Spacing.sm }]}>Sales Trend</Text>
-        <MiniChart series={series} />
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <MiniChart series={series} />
+        </View>
       </LinearGradient>
-    </Animated.View>
+    </View>
   );
 };
 
@@ -410,30 +331,6 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     fontFamily: Typography.fontFamily,
   },
-  trendBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: BorderRadius.full,
-    borderWidth: 1,
-  },
-  trendPos: {
-    backgroundColor: Colors.successSubtle,
-    borderColor: '#A7D7B8',
-  },
-  trendNeg: {
-    backgroundColor: Colors.dangerSubtle,
-    borderColor: '#F9B4B4',
-  },
-  trendText: {
-    fontSize: 12,
-    fontFamily: Typography.fontFamilySemiBold,
-  },
-  trendPosText: { color: Colors.success },
-  trendNegText: { color: Colors.danger },
-
   // revenue value
   revenueValue: {
     fontSize: 44,
@@ -442,30 +339,8 @@ const styles = StyleSheet.create({
     letterSpacing: -1,
     marginTop: Spacing.xs,
     lineHeight: 52,
-  },
-
-  // margin badge
-  marginRow: {
-    flexDirection: 'row',
-    marginTop: 6,
     marginBottom: Spacing.md,
   },
-  marginBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: BorderRadius.full,
-  },
-  marginPos: { backgroundColor: Colors.successSubtle },
-  marginNeg: { backgroundColor: Colors.dangerSubtle },
-  marginText: {
-    fontSize: 11,
-    fontFamily: Typography.fontFamilySemiBold,
-  },
-  marginPosText: { color: Colors.success },
-  marginNegText: { color: Colors.danger },
 
   // sub metrics
   metricGrid: {
@@ -502,11 +377,13 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilyBold,
     color: Colors.textPrimary,
     letterSpacing: -0.3,
+    textAlign: 'center',
   },
   metricLabel: {
     fontSize: 10,
     fontFamily: Typography.fontFamily,
-    color: Colors.textTertiary,
+    color: Colors.textSecondary,
+    textAlign: 'center',
     letterSpacing: 0.1,
   },
   profitPos: { color: Colors.success },
@@ -532,6 +409,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    marginBottom: Spacing.xs,
   },
   payDot: {
     width: 7,
@@ -559,7 +437,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: Typography.fontFamilySemiBold,
     color: Colors.textSecondary,
-    width: 88,
+    maxWidth: '55%',
     textAlign: 'right',
   },
 });

@@ -62,6 +62,7 @@ export const AssetsTab: React.FC<Props> = ({ capital, currency }) => {
   };
 
   const saveMutation = useMutation({
+    networkMode: 'always',
     mutationFn: (payload: CreateAssetData) =>
       editing ? updateAsset(editing._id, payload) : createAsset(payload),
     onSuccess: () => {
@@ -80,6 +81,7 @@ export const AssetsTab: React.FC<Props> = ({ capital, currency }) => {
   });
 
   const archiveMutation = useMutation({
+    networkMode: 'always',
     mutationFn: ({ id, archived }: { id: string; archived: boolean }) => updateAsset(id, { archived }),
     onSuccess: (_res, vars) => {
       invalidate();

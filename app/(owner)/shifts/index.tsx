@@ -86,7 +86,7 @@ export default function ShiftsList() {
       // card sits underneath it.
       contentContainerStyle={{ ...styles.list, paddingBottom: tabBarHeight + Spacing.lg }}
       refreshControl={
-        <RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} colors={[Colors.primary]} />
+        <RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} colors={[Colors.primary]} />
       }
       ListEmptyComponent={
         <EmptyState title="No shifts yet" subtitle="Shift sessions will appear here once staff start clocking in." />

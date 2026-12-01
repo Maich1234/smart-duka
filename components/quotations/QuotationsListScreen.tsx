@@ -286,7 +286,7 @@ export const QuotationsListScreen: React.FC<QuotationsListScreenProps> = ({ base
           data={quotations}
           keyExtractor={(item) => item._id}
           contentContainerStyle={{ paddingBottom: tabBarHeight + Spacing.xxl }}
-          refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} />}
+          refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} />}
           renderItem={renderQuotation}
         />
       )}

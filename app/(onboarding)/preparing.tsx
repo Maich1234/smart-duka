@@ -6,7 +6,7 @@ import { router } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { businessLabel, productRangeLabel } from '@/components/onboarding/content';
 import { useOnboardingStore } from '@/store/onboardingStore';
-import { BRAND } from '@/components/brand/DukanaMark';
+import { BRAND } from '@/components/brand/DuQanaMark';
 import { Typography } from '@/constants/Typography';
 
 export default function Preparing() {

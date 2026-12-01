@@ -2,13 +2,13 @@ import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, RefreshControl } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useInfiniteQuery, useQueryClient, useMutation } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient, useMutation, useMutationState } from '@tanstack/react-query';
 import { useTabBarHeight } from '@/hooks/useTabBarHeight';
 import { AnimatedPressable } from '@/components/ui/AnimatedPressable';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ListSkeleton } from '@/components/ui/ListSkeleton';
 import { NotificationDetailSheet } from './NotificationDetailSheet';
-import { iconForType } from './notificationMeta';
+import { iconForType, subscriptionNotice } from './notificationMeta';
 import {
   getNotifications,
   markNotificationRead,
@@ -32,6 +32,8 @@ interface NotificationRowProps {
 // inline renderItem this replaced also handed FlashList a fresh onPress
 // closure per item per render, defeating memoization before it could help.
 const NotificationRowComponent: React.FC<NotificationRowProps> = ({ item, onPress }) => {
+  const status = subscriptionNotice(item.type);
+  const title = status?.title ?? item.title;
   const handlePress = useCallback(() => onPress(item), [item, onPress]);
 
   return (
@@ -39,7 +41,7 @@ const NotificationRowComponent: React.FC<NotificationRowProps> = ({ item, onPres
       style={[styles.row, !item.read && styles.rowUnread]}
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={item.title}
+      accessibilityLabel={item.read ? title : `Unread, ${title}`}
     >
       <View style={[styles.iconWrap, !item.read && styles.iconWrapUnread]}>
         <Ionicons
@@ -51,11 +53,11 @@ const NotificationRowComponent: React.FC<NotificationRowProps> = ({ item, onPres
       <View style={styles.body}>
         <View style={styles.titleRow}>
           <Text style={[styles.title, !item.read && styles.titleUnread]} numberOfLines={1}>
-            {item.title}
+            {title}
           </Text>
           {!item.read && <View style={styles.dot} />}
         </View>
-        <Text style={styles.text} numberOfLines={2}>{item.body}</Text>
+        <Text style={styles.text} numberOfLines={2}>{status?.body ?? item.body}</Text>
         <Text style={styles.time}>{formatRelativeTime(item.createdAt)}</Text>
       </View>
     </AnimatedPressable>
@@ -74,58 +76,61 @@ export const NotificationsList: React.FC = () => {
   const [selected, setSelected] = useState<AppNotification | null>(null);
   const [detailVisible, setDetailVisible] = useState(false);
 
-  const { data, isLoading, isRefetching, refetch, fetchNextPage, hasNextPage } = useInfiniteQuery({
+  const { data, isLoading, isError, isRefetching, refetch, fetchNextPage, hasNextPage } = useInfiniteQuery({
     queryKey: ['notifications'],
     queryFn: ({ pageParam = 1 }) => getNotifications({ page: pageParam as number, limit: 20 }),
     getNextPageParam: (last) => (last.pagination.page < last.pagination.pages ? last.pagination.page + 1 : undefined),
     initialPageParam: 1,
   });
 
-  const items = data?.pages.flatMap((p) => p.data) ?? [];
-  const unreadCount = items.filter((n) => !n.read).length;
+  const pendingReadIds = useMutationState({
+    filters: { mutationKey: ['notifications', 'markRead'], status: 'pending' },
+    select: (mutation) => mutation.state.variables,
+  });
+  const pendingMarkAll = useMutationState({
+    filters: { mutationKey: ['notifications', 'markAllRead'], status: 'pending' },
+  });
+  const items = data?.pages.flatMap((page) =>
+    page.data.map((item) =>
+      !item.read && (pendingMarkAll.length > 0 || pendingReadIds.includes(item._id))
+        ? { ...item, read: true }
+        : item,
+    ),
+  ) ?? [];
+  const unreadCount = items.filter((item) => !item.read).length;
+
+  const confirmRead = async (matches: (item: AppNotification) => boolean) => {
+    await queryClient.cancelQueries({ queryKey: ['notifications'], exact: true });
+    const readAt = new Date().toISOString();
+    queryClient.setQueryData(['notifications'], (old: typeof data) =>
+      old && {
+        ...old,
+        pages: old.pages.map((page) => ({
+          ...page,
+          data: page.data.map((item) => !item.read && matches(item) ? { ...item, read: true, readAt } : item),
+        })),
+      },
+    );
+  };
+  const reconcile = () => {
+    void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+  };
 
   const markReadMutation = useMutation({
+    mutationKey: ['notifications', 'markRead'],
     mutationFn: markNotificationRead,
-    onMutate: async (id: string) => {
-      const previous = queryClient.getQueryData(['notifications']);
-      queryClient.setQueryData(['notifications'], (old: typeof data) =>
-        old && {
-          ...old,
-          pages: old.pages.map((page) => ({
-            ...page,
-            data: page.data.map((n) => (n._id === id ? { ...n, read: true, readAt: new Date().toISOString() } : n)),
-          })),
-        }
-      );
-      return { previous };
-    },
-    onError: (_error, _id, context) => {
-      if (context?.previous) queryClient.setQueryData(['notifications'], context.previous);
-      toast({ type: 'error', message: 'Could not mark notification as read' });
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['notifications', 'unreadCount'] }),
+    onSuccess: (_result, id) => confirmRead((item) => item._id === id),
+    onError: () => toast({ type: 'error', message: 'Could not mark notification as read' }),
+    onSettled: reconcile,
   });
 
   const markAllReadMutation = useMutation({
+    mutationKey: ['notifications', 'markAllRead'],
     mutationFn: markAllNotificationsRead,
-    onMutate: async () => {
-      const previous = queryClient.getQueryData(['notifications']);
-      queryClient.setQueryData(['notifications'], (old: typeof data) =>
-        old && {
-          ...old,
-          pages: old.pages.map((page) => ({
-            ...page,
-            data: page.data.map((n) => (n.read ? n : { ...n, read: true, readAt: new Date().toISOString() })),
-          })),
-        }
-      );
-      return { previous };
-    },
-    onError: (_error, _vars, context) => {
-      if (context?.previous) queryClient.setQueryData(['notifications'], context.previous);
-      toast({ type: 'error', message: 'Could not mark all notifications as read' });
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['notifications', 'unreadCount'] }),
+    onMutate: () => new Set(data?.pages.flatMap((page) => page.data.map((item) => item._id))),
+    onSuccess: (_result, _vars, knownIds) => confirmRead((item) => knownIds?.has(item._id) ?? false),
+    onError: () => toast({ type: 'error', message: 'Could not mark all notifications as read' }),
+    onSettled: reconcile,
   });
 
   // Opening the full text is the primary action; marking it read is a
@@ -147,11 +152,11 @@ export const NotificationsList: React.FC = () => {
     [markReadMutation.mutate]
   );
 
-  if (isLoading) return <ListSkeleton rows={7} />;
+  if (isLoading) return <ListSkeleton rows={7} label="Loading notifications" />;
 
   return (
     <View style={styles.container}>
-      {unreadCount > 0 && (
+      {(unreadCount > 0 || markAllReadMutation.isPending) && (
         <AnimatedPressable
           style={[styles.markAllRow, markAllReadMutation.isPending && styles.markAllRowDisabled]}
           disabled={markAllReadMutation.isPending}
@@ -160,12 +165,13 @@ export const NotificationsList: React.FC = () => {
             markAllReadMutation.mutate();
           }}
           accessibilityRole="button"
-          accessibilityLabel="Mark all as read"
+          accessibilityLabel={markAllReadMutation.isPending ? 'Marking notifications as read' : `Mark all as read. ${unreadCount} unread`}
+          accessibilityState={{ disabled: markAllReadMutation.isPending, busy: markAllReadMutation.isPending }}
         >
           <Text style={styles.markAllText}>
             {markAllReadMutation.isPending ? 'Marking...' : 'Mark all as read'}
           </Text>
-          <Text style={styles.unreadCountText}>{unreadCount} unread</Text>
+          {!markAllReadMutation.isPending && <Text style={styles.unreadCountText}>{unreadCount} unread</Text>}
         </AnimatedPressable>
       )}
       <FlashList
@@ -175,8 +181,10 @@ export const NotificationsList: React.FC = () => {
         onEndReached={() => hasNextPage && fetchNextPage()}
         onEndReachedThreshold={0.4}
         contentContainerStyle={{ paddingBottom: tabBarHeight + Spacing.xl, paddingHorizontal: Spacing.md, paddingTop: Spacing.sm }}
-        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} />}
-        ListEmptyComponent={<EmptyState title="No notifications yet" subtitle="Alerts and updates will show up here." />}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} />}
+        ListEmptyComponent={isError
+          ? <EmptyState title="Could not load notifications" actionLabel="Try again" onAction={() => { void refetch(); }} />
+          : <EmptyState title="No notifications yet" subtitle="Alerts and updates will show up here." />}
         renderItem={({ item }) => <NotificationRow item={item} onPress={onPressItem} />}
       />
       <NotificationDetailSheet
@@ -192,6 +200,9 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   markAllRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: Spacing.md,

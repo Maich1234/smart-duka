@@ -8,7 +8,7 @@ import type { Sale } from '@/services/sales';
  * A sale is written here the instant "Sell" is tapped, before the network is
  * ever touched — see the mutationFn in PosScreen.tsx. It stays here, driving
  * "My Sales History" and stock alongside the confirmed catalogue, until
- * {@link resolveLocalSale} deletes it (the server has the real record now) or
+ * {@link resolveLocalSale} stores the confirmed receipt or
  * {@link markLocalSaleFailed} flags it for the failed-sync surface.
  *
  * `id` is the client-generated sale id AND the offline_queue row's
@@ -16,7 +16,7 @@ import type { Sale } from '@/services/sales';
  * (once synced) the server's own idempotency ledger together.
  */
 
-export type LocalSaleStatus = 'pending_sync' | 'failed';
+export type LocalSaleStatus = 'pending_sync' | 'failed' | 'synced';
 
 export type LocalSale = Sale & {
   /** Absent for a server-confirmed sale; present only for a row still living here. */
@@ -55,7 +55,7 @@ let cachedUserId: string | null = null;
 let cachedVersion = -1;
 let cached: LocalSale[] = [];
 
-function notify() {
+export function notifyLocalSalesChange() {
   version += 1;
   listeners.forEach((l) => l());
 }
@@ -88,7 +88,7 @@ function queryLocalSales(shopId: string, userId: string | null): LocalSale[] {
   }
 }
 
-/** Sales made on this device, by the signed-in user, the server hasn't confirmed yet — newest first. */
+/** Pending sales and recent confirmed receipts for this device and signed-in user. */
 export function getLocalSalesSnapshot(shopId: string): LocalSale[] {
   const userId = currentUserId();
   if (cachedShopId !== shopId || cachedUserId !== userId || cachedVersion !== version) {
@@ -106,7 +106,7 @@ export function getLocalSalesSnapshot(shopId: string): LocalSale[] {
  * (enqueueOperation's `localSaleId` argument) — that's what lets
  * {@link resolveLocalSale} find its way back here once the queue drains it.
  */
-export function saveLocalSale(shopId: string, userId: string | null, sale: Sale): boolean {
+export function saveLocalSale(shopId: string, userId: string, sale: Sale, notify = true): boolean {
   if (!isOfflineDbAvailable()) return false;
   try {
     getDb().runSync(
@@ -114,7 +114,7 @@ export function saveLocalSale(shopId: string, userId: string | null, sale: Sale)
        VALUES (?, ?, ?, ?, 'pending_sync', NULL, ?)`,
       [sale._id, shopId, userId, JSON.stringify(sale), Date.now()],
     );
-    notify();
+    if (notify) notifyLocalSalesChange();
     return true;
   } catch (err) {
     console.warn('[localSales] save failed:', (err as Error).message);
@@ -122,16 +122,25 @@ export function saveLocalSale(shopId: string, userId: string | null, sale: Sale)
   }
 }
 
-/** The server has confirmed this sale — its local stand-in is no longer needed. */
-export function resolveLocalSale(localId: string): void {
-  if (!isOfflineDbAvailable()) return;
-  try {
-    getDb().runSync(`DELETE FROM local_sales WHERE id = ?`, [localId]);
-    notify();
-    syncedListeners.forEach((l) => l());
-  } catch (err) {
-    console.warn('[localSales] resolve failed:', (err as Error).message);
-  }
+/** Keep the latest confirmed receipts available for offline reprinting. */
+export function resolveLocalSale(localId: string, confirmed?: Sale): void {
+  const db = getDb();
+  db.withTransactionSync(() => {
+    const row = db.getFirstSync<{ shop_id: string; user_id: string }>(
+      'SELECT shop_id, user_id FROM local_sales WHERE id = ?', [localId],
+    );
+    if (!row) return;
+    if (!confirmed?._id || !Array.isArray(confirmed.items)) throw new Error('Server receipt was unavailable');
+    db.runSync("UPDATE local_sales SET payload = ?, status = 'synced', last_error = NULL WHERE id = ?",
+      [JSON.stringify(confirmed), localId]);
+    db.runSync(`DELETE FROM local_sales WHERE shop_id = ? AND user_id = ? AND status = 'synced'
+      AND id NOT IN (
+        SELECT id FROM local_sales WHERE shop_id = ? AND user_id = ? AND status = 'synced'
+        ORDER BY created_at DESC, id DESC LIMIT 50
+      )`, [row.shop_id, row.user_id, row.shop_id, row.user_id]);
+  });
+  notifyLocalSalesChange();
+  syncedListeners.forEach((l) => l());
 }
 
 /** The server has permanently rejected this sale — surface it, don't hide it. */
@@ -142,7 +151,7 @@ export function markLocalSaleFailed(localId: string, message: string | null): vo
       `UPDATE local_sales SET status = 'failed', last_error = ? WHERE id = ?`,
       [message, localId],
     );
-    notify();
+    notifyLocalSalesChange();
   } catch (err) {
     console.warn('[localSales] mark-failed failed:', (err as Error).message);
   }
@@ -156,7 +165,7 @@ export function retryLocalSale(localId: string): void {
       `UPDATE local_sales SET status = 'pending_sync', last_error = NULL WHERE id = ?`,
       [localId],
     );
-    notify();
+    notifyLocalSalesChange();
   } catch (err) {
     console.warn('[localSales] retry failed:', (err as Error).message);
   }
@@ -174,7 +183,7 @@ export function retryLocalSalesBatch(localIds: string[]): void {
       `UPDATE local_sales SET status = 'pending_sync', last_error = NULL WHERE id IN (${localIds.map(() => '?').join(',')})`,
       localIds,
     );
-    notify();
+    notifyLocalSalesChange();
   } catch (err) {
     console.warn('[localSales] batch retry failed:', (err as Error).message);
   }
@@ -185,7 +194,7 @@ export function discardLocalSale(localId: string): void {
   if (!isOfflineDbAvailable()) return;
   try {
     getDb().runSync(`DELETE FROM local_sales WHERE id = ?`, [localId]);
-    notify();
+    notifyLocalSalesChange();
   } catch (err) {
     console.warn('[localSales] discard failed:', (err as Error).message);
   }
@@ -200,7 +209,7 @@ export function discardLocalSalesBatch(localIds: string[]): void {
   if (!isOfflineDbAvailable() || !localIds.length) return;
   try {
     getDb().runSync(`DELETE FROM local_sales WHERE id IN (${localIds.map(() => '?').join(',')})`, localIds);
-    notify();
+    notifyLocalSalesChange();
   } catch (err) {
     console.warn('[localSales] batch discard failed:', (err as Error).message);
   }

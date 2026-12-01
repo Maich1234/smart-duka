@@ -36,7 +36,7 @@ const migrate = (db: SQLiteDatabase): void => {
       .some((c) => c.name === column);
 
   // Added when the queue became per-account: rows written before this stay
-  // NULL and are claimed by the next signed-in user (see adoptLegacyRows).
+  // NULL until their owner can be verified. They are excluded from sync.
   if (!hasColumn('offline_queue', 'user_id')) {
     db.execSync(`ALTER TABLE offline_queue ADD COLUMN user_id TEXT`);
   }
@@ -105,6 +105,18 @@ export const initOfflineDb = (): void => {
       );
       CREATE INDEX IF NOT EXISTS idx_queue_ready
         ON offline_queue(status, user_id, next_attempt_at);
+
+      CREATE TABLE IF NOT EXISTS shop_subscription_deadline (
+        shop_id TEXT PRIMARY KEY,
+        expires_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS receipt_branding (
+        shop_id TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        logo_source TEXT NOT NULL,
+        logo_data TEXT
+      );
 
       CREATE TABLE IF NOT EXISTS ai_insight_cache (
         shop_id TEXT NOT NULL,

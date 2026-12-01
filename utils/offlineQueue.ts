@@ -5,8 +5,9 @@ import { useAuthStore } from '@/store/authStore';
 import { refreshAuthToken } from './tokenRefresh';
 import { getDb, isOfflineDbAvailable } from './offlineDb';
 import { randomUUID } from './uuid';
-import { resolveLocalSale, markLocalSaleFailed, retryLocalSalesBatch, discardLocalSalesBatch } from './localSales';
-import { applyOfflineStockDelta, restoreOfflineStockDelta, type OfflineStockDelta } from './productCache';
+import { resolveLocalSale, markLocalSaleFailed, retryLocalSalesBatch, discardLocalSalesBatch, saveLocalSale, notifyLocalSalesChange } from './localSales';
+import type { Sale } from '@/services/sales';
+import { applyOfflineStockDelta, restoreOfflineStockDelta, writeOfflineStockDelta, type OfflineStockDelta } from './productCache';
 
 // --- Exponential backoff (max 32 s) ---
 const MAX_BACKOFF_MS = 32_000;
@@ -110,7 +111,7 @@ const countByStatus = (status: 'pending' | 'failed', userId: string | null): num
   try {
     const row = getDb().getFirstSync<{ count: number }>(
       `SELECT COUNT(*) as count FROM offline_queue
-       WHERE status = ? AND (user_id = ? OR user_id IS NULL)`,
+       WHERE status = ? AND (user_id = ? AND idempotency_key NOT LIKE 'migrate:%')`,
       [status, userId],
     );
     return row?.count ?? 0;
@@ -214,7 +215,7 @@ export const listFailedOperations = (): FailedOperation[] => {
     return getDb().getAllSync<FailedRow>(
       `SELECT id, method, url, attempts, created_at, last_status, last_error
        FROM offline_queue
-       WHERE status = 'failed' AND (user_id = ? OR user_id IS NULL)
+       WHERE status = 'failed' AND (user_id = ? AND idempotency_key NOT LIKE 'migrate:%')
        ORDER BY created_at DESC`,
       [userId],
     ).map((r) => ({
@@ -244,7 +245,7 @@ export const hasQueuedOperation = (urlFragment: string): boolean => {
   try {
     const row = getDb().getFirstSync<{ count: number }>(
       `SELECT COUNT(*) as count FROM offline_queue
-       WHERE status = 'pending' AND (user_id = ? OR user_id IS NULL)
+       WHERE status = 'pending' AND (user_id = ? AND idempotency_key NOT LIKE 'migrate:%')
          AND url LIKE ?`,
       [currentUserId(), `%${urlFragment}%`],
     );
@@ -275,16 +276,22 @@ export const enqueueOperation = (
   op: QueueOperation,
   idempotencyKey: string,
   localSaleId?: string,
+  receipt?: { shopId: string; sale: Sale },
 ): boolean => {
   if (!isOfflineDbAvailable()) return false;
+  const userId = currentUserId();
+  if (!userId) return false;
+  if (receipt && (!receipt.shopId || receipt.sale._id !== localSaleId ||
+      useAuthStore.getState().user?.shop?._id !== receipt.shopId)) return false;
   try {
-    getDb().runSync(
+    const db = getDb();
+    const insert = () => db.runSync(
       `INSERT OR IGNORE INTO offline_queue
          (id, user_id, idempotency_key, method, url, body, local_sale_id, next_attempt_at, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         randomUUID(),
-        currentUserId(),
+        userId,
         idempotencyKey,
         op.method.toUpperCase(),
         op.url,
@@ -294,6 +301,26 @@ export const enqueueOperation = (
         Date.now(),
       ]
     );
+    if (receipt && userId) {
+      db.withTransactionSync(() => {
+        if (insert().changes === 0) {
+          const existing = db.getFirstSync<{ id: string }>(
+            `SELECT s.id FROM local_sales s JOIN offline_queue q ON q.local_sale_id = s.id
+             WHERE q.idempotency_key = ? AND s.shop_id = ? AND s.user_id = ?`,
+            [idempotencyKey, receipt.shopId, userId],
+          );
+          if (!existing) throw new Error('Could not enqueue local sale');
+          return;
+        }
+        if (!saveLocalSale(receipt.shopId, userId, receipt.sale, false)) {
+          throw new Error('Could not save local sale receipt');
+        }
+        writeOfflineStockDelta(db, receipt.shopId, receipt.sale.items);
+      });
+      notifyLocalSalesChange();
+    } else {
+      insert();
+    }
     notifyCount();
     return true;
   } catch (err) {
@@ -335,7 +362,7 @@ export const retryAllFailed = (ids?: string[]): number => {
 
     const rows = db.getAllSync<{ id: string; local_sale_id: string | null; body: string | null }>(
       `SELECT id, local_sale_id, body FROM offline_queue
-       WHERE status = 'failed' AND (user_id = ? OR user_id IS NULL)${scope.clause}`,
+       WHERE status = 'failed' AND (user_id = ? AND idempotency_key NOT LIKE 'migrate:%')${scope.clause}`,
       [userId, ...scope.params],
     );
 
@@ -398,12 +425,12 @@ export const discardAllFailed = (ids?: string[]): number => {
     // when the row first failed, so there is nothing left to undo here.
     const linked = db.getAllSync<{ local_sale_id: string }>(
       `SELECT local_sale_id FROM offline_queue
-       WHERE (user_id = ? OR user_id IS NULL) AND local_sale_id IS NOT NULL${scope.clause}`,
+       WHERE (user_id = ? AND idempotency_key NOT LIKE 'migrate:%') AND local_sale_id IS NOT NULL${scope.clause}`,
       [userId, ...scope.params],
     );
 
     const result = db.runSync(
-      `DELETE FROM offline_queue WHERE (user_id = ? OR user_id IS NULL)${scope.clause}`,
+      `DELETE FROM offline_queue WHERE (user_id = ? AND idempotency_key NOT LIKE 'migrate:%')${scope.clause}`,
       [userId, ...scope.params],
     );
 
@@ -494,6 +521,11 @@ const isAlreadySatisfied = (row: QueueRow, err: any): boolean => {
 const recordFailure = (row: QueueRow, err: any) => {
   const db = getDb();
   const httpStatus: number | undefined = err?.response?.status;
+  if (err?.response?.data?.code === 'SUBSCRIPTION_LOCKED') {
+    db.runSync('UPDATE offline_queue SET next_attempt_at = ?, last_status = ?, last_error = ? WHERE id = ?',
+      [Date.now() + 5 * 60_000, httpStatus ?? null, 'Waiting for the shop subscription to be renewed.', row.id]);
+    return;
+  }
   // A 4xx means the server rejected the payload itself and will reject it
   // again — except for the handful that explicitly mean "later". 5xx and
   // network errors are always transient.
@@ -538,27 +570,22 @@ const recordFailure = (row: QueueRow, err: any) => {
   }
 };
 
-/**
- * Claims rows written before the queue was user-scoped.
- *
- * At upgrade time whoever is signed in is, in practice, the person whose
- * unsynced work is sitting there — they were using the app when it updated.
- * Stamping the rows once means they sync normally instead of being stranded,
- * and from then on the scoping rules apply to them like anything else.
- */
-let legacyRowsAdopted = false;
-const adoptLegacyRows = (db: ReturnType<typeof getDb>, userId: string) => {
-  // Once per app session is enough: nothing writes NULL user_id any more, so
-  // after the first pass there is nothing left to claim.
-  if (legacyRowsAdopted) return;
-  db.runSync(`UPDATE offline_queue SET user_id = ? WHERE user_id IS NULL`, [userId]);
-  legacyRowsAdopted = true;
-};
+// Untagged legacy writes remain on the device for assisted recovery.
+export function hasQuarantinedQueueRows(): boolean {
+  if (!isOfflineDbAvailable()) return false;
+  try {
+    return !!getDb().getFirstSync(
+      "SELECT id FROM offline_queue WHERE user_id IS NULL OR idempotency_key LIKE 'migrate:%' LIMIT 1",
+    );
+  } catch {
+    return false;
+  }
+}
 
 /** Drops failed rows old enough that the user is never going to act on them. */
 const purgeStaleFailures = (db: ReturnType<typeof getDb>) => {
   db.runSync(
-    `DELETE FROM offline_queue WHERE status = 'failed' AND created_at < ?`,
+    `DELETE FROM offline_queue WHERE status = 'failed' AND user_id IS NOT NULL AND idempotency_key NOT LIKE 'migrate:%' AND created_at < ?`,
     [Date.now() - FAILED_ROW_TTL_MS],
   );
 };
@@ -601,17 +628,16 @@ export const processQueue = async (): Promise<void> => {
   notifySync(true);
 
   try {
-    const { isConnected } = await NetInfo.fetch();
-    if (isConnected === false) return;
+    const { isConnected, isInternetReachable } = await NetInfo.fetch();
+    if (isConnected === false || isInternetReachable === false) return;
 
     const db = getDb();
-    adoptLegacyRows(db, userId);
     purgeStaleFailures(db);
 
     const rows = db.getAllSync<QueueRow>(
       `SELECT id, idempotency_key, method, url, body, attempts, max_attempts, local_sale_id
        FROM offline_queue
-       WHERE status = 'pending' AND user_id = ? AND next_attempt_at <= ?
+       WHERE status = 'pending' AND user_id = ? AND idempotency_key NOT LIKE 'migrate:%' AND next_attempt_at <= ?
        ORDER BY created_at ASC`,
       [userId, Date.now()]
     );
@@ -626,7 +652,7 @@ export const processQueue = async (): Promise<void> => {
     for (const row of rows) {
       if (!justCheckedConnectivity) {
         const check = await NetInfo.fetch();
-        if (check.isConnected === false) break;
+        if (check.isConnected === false || check.isInternetReachable === false) break;
       }
       justCheckedConnectivity = false;
 
@@ -637,10 +663,9 @@ export const processQueue = async (): Promise<void> => {
       if (!token || user?._id !== userId) break;
 
       try {
-        await sendRow(row, token);
-        // Success — remove from queue
+        const response = await sendRow(row, token);
+        if (row.local_sale_id) resolveLocalSale(row.local_sale_id, response.data?.data);
         db.runSync(`DELETE FROM offline_queue WHERE id = ?`, [row.id]);
-        if (row.local_sale_id) resolveLocalSale(row.local_sale_id);
       } catch (err: any) {
         if (err?.response?.status !== 401) {
           if (isAlreadySatisfied(row, err)) {
@@ -666,10 +691,11 @@ export const processQueue = async (): Promise<void> => {
           // resumes after their next sign-in.
           break;
         }
+        if (useAuthStore.getState().user?._id !== userId) break;
         try {
-          await sendRow(row, freshToken);
+          const response = await sendRow(row, freshToken);
+          if (row.local_sale_id) resolveLocalSale(row.local_sale_id, response.data?.data);
           db.runSync(`DELETE FROM offline_queue WHERE id = ?`, [row.id]);
-          if (row.local_sale_id) resolveLocalSale(row.local_sale_id);
         } catch (retryErr: any) {
           if (retryErr?.response?.status === 401) break; // still unauthorized — pause
           if (isAlreadySatisfied(row, retryErr)) {

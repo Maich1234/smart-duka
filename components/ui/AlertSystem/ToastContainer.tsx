@@ -6,7 +6,7 @@ import React, {
   useState,
 } from 'react';
 import { AccessibilityInfo, Dimensions, StyleSheet, Text, View } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
   LinearTransition,
@@ -149,27 +149,22 @@ function ToastItem({ toast, onRemove, index }: ToastItemProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // react-hooks/refs can't see across the runOnJS boundary: it flags handing it
-  // a function that touches timerRef as "may read a ref during render", but
-  // runOnJS *schedules* the call onto the JS thread when the gesture fires —
-  // the ref is never touched while rendering. Wrapping the gesture in useMemo
-  // was tried and is strictly worse (it adds an immutability error on the
-  // shared-value writes below). Scoped to the two handlers that hand off.
-  const panGesture = Gesture.Pan()
-    .activeOffsetX([-10, 10])
-    .failOffsetY([-14, 14])
-    // eslint-disable-next-line react-hooks/refs
-    .onStart(() => {
+  const panGesture = usePanGesture({
+    activeOffsetX: [-10, 10],
+    failOffsetY: [-14, 14],
+    onActivate: () => {
+      'worklet';
       runOnJS(clearTimer)();
-    })
-    .onUpdate((event) => {
+    },
+    onUpdate: (event) => {
+      'worklet';
       translateX.value = event.translationX;
-    })
-    // eslint-disable-next-line react-hooks/refs
-    .onEnd((event) => {
-      const shouldDismiss =
-        Math.abs(event.translationX) > SWIPE_DISMISS_DISTANCE ||
-        Math.abs(event.velocityX) > SWIPE_DISMISS_VELOCITY;
+    },
+    onDeactivate: (event) => {
+      'worklet';
+      const shouldDismiss = !event.canceled &&
+        (Math.abs(event.translationX) > SWIPE_DISMISS_DISTANCE ||
+          Math.abs(event.velocityX) > SWIPE_DISMISS_VELOCITY);
       if (shouldDismiss) {
         const direction = event.translationX >= 0 ? 1 : -1;
         runOnJS(swipeOut)(direction);
@@ -177,7 +172,8 @@ function ToastItem({ toast, onRemove, index }: ToastItemProps) {
         translateX.value = withSpring(0, { damping: 20, stiffness: 300 });
         runOnJS(scheduleAutoDismiss)();
       }
-    });
+    },
+  });
 
   const containerAnim = useAnimatedStyle(() => ({
     opacity: opacity.value,

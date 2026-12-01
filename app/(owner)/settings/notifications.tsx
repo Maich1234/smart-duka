@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { AppState, Linking, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import Animated, { FadeInUp } from 'react-native-reanimated';
 import { useTabBarHeight } from '@/hooks/useTabBarHeight';
 import { useAlert } from '@/context/AlertContext';
@@ -8,8 +8,9 @@ import {
   setNotificationsPreference,
   registerDeviceForNotifications,
   unregisterDeviceFromNotifications,
+  type PushRegistrationStatus,
 } from '@/services/notifications';
-import { SettingsCard, SettingsRow, SettingsSectionLabel } from '@/components/settings/SettingsRow';
+import { SettingsCard, SettingsRow, SettingsRowDivider, SettingsSectionLabel } from '@/components/settings/SettingsRow';
 import { Colors } from '@/constants/Colors';
 import { Spacing } from '@/constants/Spacing';
 
@@ -19,39 +20,61 @@ export default function NotificationSettingsScreen() {
   const { toast } = useAlert();
   const [enabled, setEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
-  // Register/unregister are both real network round-trips (see
-  // services/notifications.ts) — a second tap before the first resolves can
-  // let an in-flight unregister land after a later register (or vice versa),
-  // leaving the device's actual push-subscription state disagreeing with
-  // what the switch shows. Blocking input while one is outstanding is
-  // simpler and safer than trying to serialize or cancel them.
   const [toggling, setToggling] = useState(false);
+  const [status, setStatus] = useState<PushRegistrationStatus>('pending');
 
   useEffect(() => {
-    getNotificationsPreference().then((v) => {
-      setEnabled(v);
-      setLoading(false);
+    let active = true;
+    void (async () => {
+      try {
+        const preference = await getNotificationsPreference();
+        if (!active) return;
+        setEnabled(preference);
+        if (preference) {
+          const registration = await registerDeviceForNotifications(false);
+          if (active) setStatus(registration);
+        }
+      } catch {
+        if (active) toast({ type: 'error', message: 'Could not read notification settings.' });
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      void getNotificationsPreference().then(async (preference) => {
+        if (!preference || !active) return;
+        const registration = await registerDeviceForNotifications(false);
+        if (active) setStatus(registration);
+      }).catch(() => {});
     });
-  }, []);
+    return () => { active = false; subscription.remove(); };
+  }, [toast]);
+
+  const connect = async () => {
+    setToggling(true);
+    setStatus(await registerDeviceForNotifications(false));
+    setToggling(false);
+  };
 
   const handleToggle = async (value: boolean) => {
-    setEnabled(value);
     setToggling(true);
     try {
       await setNotificationsPreference(value);
-      if (value) await registerDeviceForNotifications();
+      setEnabled(value);
+      if (value) setStatus(await registerDeviceForNotifications());
       else await unregisterDeviceFromNotifications();
     } catch (error: any) {
-      // register/unregisterDeviceForNotifications already swallow their own
-      // errors (best-effort by design), so this only ever catches a failed
-      // AsyncStorage write — rare, but the switch must not keep showing a
-      // preference that was never actually saved.
-      setEnabled(!value);
       toast({ type: 'error', message: error?.message || 'Could not update the setting' });
     } finally {
       setToggling(false);
     }
   };
+
+  const subtitle = loading || toggling ? 'Checking this device…' : !enabled ? 'Off'
+    : status === 'active' ? 'Active on this device'
+    : status === 'permission_required' ? 'Allow notifications in device settings'
+    : 'Could not register this device';
 
   return (
     <View style={styles.flex}>
@@ -64,9 +87,11 @@ export default function NotificationSettingsScreen() {
               iconColor="#B45309"
               iconBg="#FEF3C7"
               title="Push Notifications"
-              subtitle="Low stock alerts & sales anomalies"
+              subtitle={subtitle}
               right={
                 <Switch
+                  accessibilityLabel="Push notifications"
+                  accessibilityHint={subtitle}
                   value={enabled}
                   onValueChange={handleToggle}
                   disabled={loading || toggling}
@@ -75,6 +100,18 @@ export default function NotificationSettingsScreen() {
                 />
               }
             />
+            {enabled && !loading && !toggling && status !== 'active' && (
+              <>
+                <SettingsRowDivider />
+                <SettingsRow
+                  icon={status === 'permission_required' ? 'settings-outline' : 'refresh-outline'}
+                  title={status === 'permission_required' ? 'Open device settings' : 'Retry registration'}
+                  onPress={status === 'permission_required'
+                    ? () => { void Linking.openSettings().catch(() => toast({ type: 'error', message: 'Could not open device settings.' })); }
+                    : () => { void connect(); }}
+                />
+              </>
+            )}
           </SettingsCard>
         </Animated.View>
       </ScrollView>

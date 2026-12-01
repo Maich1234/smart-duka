@@ -35,7 +35,7 @@ export const setupOfflineListener = () => {
       // isConnected is null while NetInfo hasn't produced a reading yet —
       // only an explicit false means offline. Treating "unknown" as offline
       // pauses React Query and strands the queue (matches api.ts policy).
-      const connected = state.isConnected !== false;
+      const connected = state.isConnected !== false && state.isInternetReachable !== false;
       setOnline(connected);
       if (connected) {
         processQueue();
@@ -53,7 +53,7 @@ export const setupOfflineListener = () => {
   AppState.addEventListener('change', (nextState: AppStateStatus) => {
     if (nextState === 'active') {
       NetInfo.fetch().then(state => {
-        if (state.isConnected !== false && getPendingCount() > 0) {
+        if (state.isConnected !== false && state.isInternetReachable !== false && getPendingCount() > 0) {
           processQueue();
           startPeriodicRetry();
         }

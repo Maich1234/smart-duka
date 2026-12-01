@@ -1,6 +1,20 @@
 import api from './api';
 
-export type MpesaTransactionStatus = 'pending' | 'success' | 'failed' | 'cancelled' | 'timeout';
+export function isFinalMpesaFailure(status: string): status is 'failed' | 'cancelled' {
+  return status === 'failed' || status === 'cancelled';
+}
+
+export type MpesaTransactionStatus = 'initiating' | 'pending' | 'success' | 'failed' | 'cancelled' | 'timeout';
+
+export async function isMpesaPaymentRecorded(transactionId: string, receipt: string | null): Promise<boolean> {
+  if (!receipt) return false;
+  try {
+    const { data } = await verifyByReceiptNumber(receipt);
+    return data.transactionId === transactionId && !!data.saleId;
+  } catch {
+    return false;
+  }
+}
 
 export interface MpesaTransactionStatusResponse {
   success: boolean;
@@ -18,8 +32,8 @@ export interface InitiateSTKPushResponse {
   success: boolean;
   data: {
     transactionId: string;
-    checkoutRequestId: string;
-    status: 'pending';
+    checkoutRequestId: string | null;
+    status: MpesaTransactionStatus;
   };
   message: string;
 }

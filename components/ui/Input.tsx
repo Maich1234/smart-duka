@@ -33,6 +33,7 @@ export const Input: React.FC<InputProps> = ({
   secureTextEntry,
   style,
   accessibilityLabel,
+  accessibilityHint,
   onFocus,
   onBlur,
   ...props
@@ -109,6 +110,7 @@ export const Input: React.FC<InputProps> = ({
           onBlur={handleBlur}
           secureTextEntry={isSecure}
           accessibilityLabel={accessibilityLabel ?? label}
+          accessibilityHint={error ?? accessibilityHint ?? hint}
           {...props}
         />
 
@@ -142,7 +144,7 @@ export const Input: React.FC<InputProps> = ({
       {error ? (
         <View style={styles.feedbackRow}>
           <Ionicons name="alert-circle-outline" size={13} color={Colors.danger} />
-          <Text style={styles.errorText}>{error}</Text>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text>
         </View>
       ) : hint ? (
         <Text style={styles.hintText}>{hint}</Text>

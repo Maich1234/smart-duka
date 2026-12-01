@@ -33,6 +33,7 @@ export interface ContextualSearchBarProps {
   /** Custom style for the outer wrapper (e.g. margins) */
   style?: object;
   autoFocus?: boolean;
+  maxLength?: number;
 }
 
 /**
@@ -55,8 +56,9 @@ export const ContextualSearchBar: React.FC<ContextualSearchBarProps> = ({
   onClearRecent,
   style,
   autoFocus = false,
+  maxLength,
 }) => {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [isFocused, setIsFocused] = useState(false);
   const [barHeight, setBarHeight] = useState(48);
   const focusAnim = useSharedValue(0);
@@ -96,6 +98,7 @@ export const ContextualSearchBar: React.FC<ContextualSearchBarProps> = ({
           ref={inputRef}
           style={styles.input}
           value={value}
+          maxLength={maxLength}
           onChangeText={onChangeText}
           placeholder={placeholder}
           placeholderTextColor={Colors.textTertiary}

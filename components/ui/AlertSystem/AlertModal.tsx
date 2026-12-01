@@ -358,6 +358,7 @@ export function AlertModal({ config, visible, onDismiss }: AlertModalProps) {
             style={[
               styles.buttonRow,
               defaultButtons.length === 1 && styles.buttonRowCentered,
+              defaultButtons.length > 2 && styles.buttonColumn,
             ]}
           >
             {defaultButtons.map((btn, i) => (
@@ -451,11 +452,15 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
     padding: Spacing.md,
   },
+  buttonColumn: {
+    flexDirection: 'column',
+  },
   buttonRowCentered: {
     justifyContent: 'center',
   },
   btn: {
     flex: 1,
+    minHeight: 48,
     paddingVertical: 13,
     paddingHorizontal: Spacing.md,
     borderRadius: BorderRadius.md,

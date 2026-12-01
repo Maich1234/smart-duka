@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, View, Pressable, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
-import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -69,31 +69,23 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  // Scoped to the handle only, not the whole sheet — the sheet's own content
-  // (forms, scrollable lists) must keep its normal touch/scroll behavior.
-  // On a successful dismiss this hands off to the same `onClose` the overlay
-  // tap already uses, so the Modal's own tested slide-out animation plays
-  // rather than a second, custom exit animation racing it.
-  //
-  // react-hooks/immutability treats dragY as frozen once the reset effect
-  // above touches it, but mutating `.value` is the whole point of a
-  // Reanimated shared value — same false positive, same fix, as
-  // VerificationModal's handleSheetLayout/closeWith.
-  const dragGesture = Gesture.Pan()
-    .enabled(dismissible)
-    .onUpdate((event) => {
-      if (event.translationY > 0) {
-        // eslint-disable-next-line react-hooks/immutability
-        dragY.value = event.translationY;
-      }
-    })
-    .onEnd((event) => {
-      const shouldDismiss =
-        event.translationY > DISMISS_DISTANCE || event.velocityY > DISMISS_VELOCITY;
+  // Only the handle drags so scrollable sheet content keeps its own gestures.
+  const dragGesture = usePanGesture({
+    enabled: dismissible,
+    onUpdate: (event) => {
+      'worklet';
+      // eslint-disable-next-line react-hooks/immutability
+      dragY.value = Math.max(0, event.translationY);
+    },
+    onDeactivate: (event) => {
+      'worklet';
+      const shouldDismiss = !event.canceled &&
+        (event.translationY > DISMISS_DISTANCE || event.velocityY > DISMISS_VELOCITY);
       if (shouldDismiss) runOnJS(onClose)();
       // eslint-disable-next-line react-hooks/immutability
       dragY.value = withSpring(0, { damping: 20, stiffness: 300 });
-    });
+    },
+  });
 
   const dragAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: dragY.value }],

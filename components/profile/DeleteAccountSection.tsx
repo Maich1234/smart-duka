@@ -121,21 +121,16 @@ export const DeleteAccountSection: React.FC<{ mode?: 'status' | 'full' }> = ({ m
     );
   }
 
-  // ── Filed, waiting on the owner ─────────────────────────────────────────
-  // Deliberately not styled as danger: nothing has happened to the account,
-  // and it may never — the owner can decline.
   if (awaitingApproval) {
     return (
       <View style={styles.awaitingCard}>
         <View style={styles.pendingHeader}>
           <Ionicons name="hourglass-outline" size={18} color={Colors.warning} />
-          <Text style={styles.awaitingTitle}>Waiting for your shop owner</Text>
+          <Text style={styles.awaitingTitle}>Closure request received</Text>
         </View>
         <Text style={styles.pendingBody}>
           You asked to close your account
-          {preview?.deletionRequestedAt ? ` on ${formatDate(preview.deletionRequestedAt)}` : ''}. Your
-          shop owner has to approve it first. Nothing changes until they do, and you can still use the
-          app normally.
+          {preview?.deletionRequestedAt ? ` on ${formatDate(preview.deletionRequestedAt)}` : ''}. Your request proceeds automatically after the notice period. You can keep using DuQana and withdraw your request before closure.
         </Text>
         <Button
           title="Withdraw my request"
@@ -197,9 +192,7 @@ export const DeleteAccountSection: React.FC<{ mode?: 'status' | 'full' }> = ({ m
             <>
               {requiresApproval ? (
                 <Text style={styles.body}>
-                  Your shop owner has to approve this first. Once they do, your account stays open for
-                  another {preview?.graceDays ?? 14} days and you can still cancel. After that it&apos;s
-                  permanent.
+                  Your request proceeds automatically after the owner notice period. A {preview?.graceDays ?? 14}-day cooling-off period follows, and you can cancel before closure.
                 </Text>
               ) : (
                 <Text style={styles.body}>

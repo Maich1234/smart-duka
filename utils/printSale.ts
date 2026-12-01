@@ -3,7 +3,9 @@ import { PUBLIC_WEB_URL } from '@/constants/config';
 import { usePrinterStore } from '@/store/printerStore';
 import { buildReceiptEscPos, buildTestPageEscPos } from '@/utils/escpos';
 import { printBytes } from '@/utils/bluetoothPrinter';
-import { printHtml } from '@/utils/printReceipt';
+import { printHtml, shareHtmlPdf } from '@/utils/printReceipt';
+import { useAuthStore } from '@/store/authStore';
+import { getCachedReceiptLogo } from '@/utils/receiptBranding';
 import { buildReceiptHtml } from '@/utils/receiptHtml';
 import { PrinterError, printerErrorMessage, type SavedPrinter } from '@/utils/printerTypes';
 
@@ -17,7 +19,7 @@ export interface PrintSaleOptions {
   motto?: string;
 }
 
-export type PrintTarget = 'bluetooth' | 'system';
+export type PrintTarget = 'bluetooth' | 'system' | 'pdf';
 
 export interface PrintOutcome {
   /** Where the receipt actually went — not necessarily where it was aimed. */
@@ -41,6 +43,10 @@ export async function printSale(
   options: PrintSaleOptions,
   target: PrintTarget = 'bluetooth'
 ): Promise<PrintOutcome> {
+  if (target === 'pdf') {
+    await printSystem(sale, options, 'pdf');
+    return { target: 'pdf' };
+  }
   const printer = usePrinterStore.getState().printer;
 
   if (target === 'bluetooth' && printer) {
@@ -75,7 +81,9 @@ const buildSaleBytes = (sale: Sale, printer: SavedPrinter, options: PrintSaleOpt
     receiptUrl: sale.receiptToken ? `${PUBLIC_WEB_URL}/r/${sale.receiptToken}` : undefined,
   });
 
-const printSystem = async (sale: Sale, options: PrintSaleOptions): Promise<void> => {
+const printSystem = async (sale: Sale, options: PrintSaleOptions, target: 'system' | 'pdf' = 'system'): Promise<void> => {
+  const shopId = useAuthStore.getState().user?.shop?._id;
+  const logo = getCachedReceiptLogo(shopId, options.logoUrl);
   const html = await buildReceiptHtml(
     sale,
     options.shopName,
@@ -83,10 +91,10 @@ const printSystem = async (sale: Sale, options: PrintSaleOptions): Promise<void>
     options.currency,
     options.servedByName,
     options.thankYouNote,
-    options.logoUrl,
+    logo,
     options.motto
   );
-  await printHtml(html);
+  await (target === 'pdf' ? shareHtmlPdf(html) : printHtml(html));
 };
 
 /** Setup-screen self-test. Unlike `printSale` this never falls back — the whole

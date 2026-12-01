@@ -45,7 +45,7 @@ export async function buildReceiptHtml(
     )
     .join('');
 
-  const logoSection = logoUrl?.trim()
+  const logoSection = logoUrl && /^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(logoUrl)
     ? `<div style="text-align:center;margin-bottom:6px"><img src="${escapeHtml(logoUrl)}" style="max-width:80px;max-height:80px;object-fit:contain" /></div>`
     : '';
 
@@ -83,6 +83,7 @@ export async function buildReceiptHtml(
   <h2 style="text-align:center;margin:0 0 2px;font-size:16px">${escapeHtml(shopName)}</h2>
   ${mottoLine}
   ${phoneLine}
+  ${sale.invoiceNumber.startsWith('PENDING-') ? '<p style="text-align:center;font-size:10px">Provisional receipt · Pending sync</p>' : ''}
   <p style="text-align:center;margin:0 0 10px;font-size:9px;color:#666">DuQana POS</p>
   <hr style="border:none;border-top:1px dashed #000;margin:8px 0">
   <table style="width:100%;font-size:10px;margin-bottom:4px">

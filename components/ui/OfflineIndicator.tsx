@@ -1,5 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Text, StyleSheet } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useAuthStore } from '@/store/authStore';
+import { useAlert } from '@/context/AlertContext';
+import { openHelp } from '@/utils/openHelp';
 import { AnimatedPressable } from './AnimatedPressable';
 import Animated, {
   useSharedValue,
@@ -18,6 +22,7 @@ import {
   onSyncStateChange,
   getPendingCount,
   getFailedCount,
+  hasQuarantinedQueueRows,
 } from '@/utils/offlineQueue';
 import { FailedSyncSheet } from '@/components/sync/FailedSyncSheet';
 import { Typography } from '@/constants/Typography';
@@ -79,6 +84,22 @@ export const OfflineIndicator: React.FC = () => {
   const [phase, setPhase]             = useState<ToastPhase>('hidden');
   const [sheetOpen, setSheetOpen]     = useState(false);
 
+  const userId = useAuthStore((state) => state.user?._id);
+  const { alert } = useAlert();
+  const [legacyQueue, setLegacyQueue] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    if (userId) {
+      void AsyncStorage.getItem('offline_mutations').then((raw) => {
+        if (current) setLegacyQueue(!!raw || hasQuarantinedQueueRows());
+      }).catch(() => {
+        if (current) setLegacyQueue(hasQuarantinedQueueRows());
+      });
+    }
+    return () => { current = false; };
+  }, [userId]);
+
   const insets = useSafeAreaInsets();
 
   // Refs used to drive auto-dismiss timers without stale closures
@@ -100,7 +121,7 @@ export const OfflineIndicator: React.FC = () => {
 
     // Only an explicit false means offline — null is "no reading yet" and
     // must not flash the offline banner (matches api.ts/offlineManager policy).
-    const unsubNet   = NetInfo.addEventListener(s => setOnline(s.isConnected !== false));
+    const unsubNet   = NetInfo.addEventListener(s => setOnline(s.isConnected !== false && s.isInternetReachable !== false));
     const unsubCount = onQueueCountChange((pending, failed) => {
       setPendingCount(pending);
       setFailedCount(failed);
@@ -108,7 +129,7 @@ export const OfflineIndicator: React.FC = () => {
     });
     const unsubSync  = onSyncStateChange(setSyncing);
 
-    NetInfo.fetch().then(s => setOnline(s.isConnected !== false));
+    NetInfo.fetch().then(s => setOnline(s.isConnected !== false && s.isInternetReachable !== false));
 
     return () => { unsubNet(); unsubCount(); unsubSync(); };
   }, []);
@@ -163,10 +184,12 @@ export const OfflineIndicator: React.FC = () => {
   // Cleanup on unmount
   useEffect(() => () => { clearDismiss(); clearDone(); }, []);
 
-  const pillVisible = phase !== 'hidden';
+  const showLegacy = !!userId && legacyQueue && phase === 'hidden';
+  const actionable = showLegacy || phase === 'failed';
+  const pillVisible = phase !== 'hidden' || showLegacy;
 
   const bg =
-    phase === 'failed' ? FAILED_BG
+    actionable ? FAILED_BG
       : phase === 'offline' ? OFFLINE_BG
         : phase === 'done' ? DONE_BG
           : SYNCING_BG;
@@ -176,7 +199,7 @@ export const OfflineIndicator: React.FC = () => {
   // this point — the writes are still on the device and still recoverable —
   // so the label should prompt a look, not announce a disaster.
   const label =
-    phase === 'failed'
+    showLegacy ? 'Older changes need review' : phase === 'failed'
       ? `${failedCount} change${failedCount > 1 ? 's' : ''} need${failedCount > 1 ? '' : 's'} review · Tap`
       : phase === 'offline'
         ? `No internet${pendingCount > 0 ? ` · ${pendingCount} pending` : ''}`
@@ -185,7 +208,7 @@ export const OfflineIndicator: React.FC = () => {
           : `Syncing${pendingCount > 0 ? ` ${pendingCount} item${pendingCount > 1 ? 's' : ''}` : ''}…`;
 
   const iconName: keyof typeof Ionicons.glyphMap =
-    phase === 'failed' ? 'alert-circle-outline'
+    actionable ? 'alert-circle-outline'
       : phase === 'offline' ? 'cloud-offline-outline'
         : phase === 'done' ? 'checkmark-circle-outline'
           : 'sync-outline';
@@ -205,12 +228,20 @@ export const OfflineIndicator: React.FC = () => {
     >
       <AnimatedPressable
         style={[styles.pill, { backgroundColor: bg }]}
-        // Only the failed pill is interactive — the others are pure status.
-        onPress={phase === 'failed' ? () => setSheetOpen(true) : undefined}
-        disabled={phase !== 'failed'}
-        accessibilityRole={phase === 'failed' ? 'button' : 'text'}
+        onPress={showLegacy ? () => alert({
+          type: 'confirm',
+          title: 'Older changes need review',
+          message: 'This device has older offline changes whose account could not be verified. They are still on this device and will not sync automatically. Contact Duqana support for help recovering them.',
+          buttons: [
+            { label: 'Close', variant: 'ghost' },
+            { label: 'Open Help', onPress: () => openHelp() },
+          ],
+        }) : phase === 'failed' ? () => setSheetOpen(true) : undefined}
+        disabled={!actionable}
+        accessibilityRole={actionable ? 'button' : 'text'}
         accessibilityLabel={label}
-        accessibilityHint={phase === 'failed' ? 'Opens options to retry or discard the changes that failed to sync' : undefined}
+        accessibilityLiveRegion="polite"
+        accessibilityHint={showLegacy ? 'Shows how to recover older changes' : phase === 'failed' ? 'Opens options to retry or discard the changes that failed to sync' : undefined}
       >
         {phase === 'syncing' ? (
           <PulsingDot />
@@ -222,7 +253,7 @@ export const OfflineIndicator: React.FC = () => {
         {/* Close button — lets user dismiss the toast early. Withheld while
             changes have failed: dismissing would hide the only surface that
             can recover them, and the pill would not come back on its own. */}
-        {phase !== 'done' && phase !== 'failed' && (
+        {!showLegacy && phase !== 'done' && phase !== 'failed' && (
           <AnimatedPressable
             onPress={() => setPhase('hidden')}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}

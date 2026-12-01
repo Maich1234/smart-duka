@@ -17,20 +17,21 @@ const PERIODS: { value: ReportPeriod; label: string }[] = [
 interface Props {
   value: ReportPeriod;
   onChange: (v: ReportPeriod) => void;
+  labels?: Record<ReportPeriod, string>;
 }
 
-export const PeriodSegmentControl: React.FC<Props> = ({ value, onChange }) => {
+export const PeriodSegmentControl: React.FC<Props> = ({ value, onChange, labels }) => {
   const [containerWidth, setContainerWidth] = useState(0);
   const activeIndex = PERIODS.findIndex((p) => p.value === value);
   const pillX = useSharedValue(0);
 
   useEffect(() => {
     if (containerWidth > 0) {
-      const segW = (containerWidth - 8) / PERIODS.length;
+      const segW = (containerWidth - 10) / PERIODS.length;
       pillX.value = withSpring(activeIndex * segW, {
         damping: 22,
         stiffness: 280,
-        overshootClamping: false,
+        overshootClamping: true,
       });
     }
     // Reanimated shared values: stable identities, declared for honesty.
@@ -45,21 +46,23 @@ export const PeriodSegmentControl: React.FC<Props> = ({ value, onChange }) => {
     if (w > 0 && w !== containerWidth) setContainerWidth(w);
   };
 
-  const segWidth = containerWidth > 0 ? (containerWidth - 8) / PERIODS.length : 0;
+  const segWidth = containerWidth > 0 ? (containerWidth - 10) / PERIODS.length : 0;
 
   return (
-    <View style={styles.track} onLayout={onLayout}>
+    <View style={styles.track} onLayout={onLayout} accessibilityRole="tablist" accessibilityLabel="Report period">
       {containerWidth > 0 && (
-        <Animated.View style={[styles.pill, { width: segWidth }, pillStyle]} />
+        <Animated.View pointerEvents="none" style={[styles.pill, { width: segWidth }, pillStyle]} />
       )}
       {PERIODS.map((p) => (
         <AnimatedPressable
           key={p.value}
-          style={[styles.option, { width: segWidth }]}
+          style={styles.option}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: value === p.value }}
           onPress={() => onChange(p.value)}
         >
           <Text style={[styles.label, value === p.value && styles.labelActive]}>
-            {p.label}
+            {labels?.[p.value] ?? p.label}
           </Text>
         </AnimatedPressable>
       ))}
@@ -86,8 +89,12 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.lg,
   },
   option: {
+    flex: 1,
+    minHeight: 44,
     alignItems: 'center',
-    paddingVertical: 11,
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 4,
     zIndex: 1,
   },
   label: {
@@ -95,6 +102,7 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilySemiBold,
     color: Colors.textSecondary,
     letterSpacing: 0.2,
+    textAlign: 'center',
   },
   labelActive: {
     color: Colors.white,

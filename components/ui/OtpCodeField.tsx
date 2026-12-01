@@ -83,7 +83,7 @@ export const OtpCodeField: React.FC<OtpCodeFieldProps> = ({
   onComplete,
   style,
 }) => {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const lastSubmitted = useRef<string | null>(null);
   const prevError = useRef<string | null | undefined>(error);
   const prevStatus = useRef<OtpStatus>(status);

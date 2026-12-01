@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/ui/LoadingState';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import Animated, { FadeInUp } from 'react-native-reanimated';
@@ -77,9 +78,7 @@ export default function Activate() {
           </Animated.Text>
 
           {isLoading && (
-            <View style={styles.loading}>
-              <ActivityIndicator color={Scene.glow} size="large" />
-            </View>
+            <LoadingState fullscreen={false} size={48} />
           )}
 
           {plans && (
@@ -172,7 +171,6 @@ const styles = StyleSheet.create({
     marginTop: Spacing.lg,
     marginBottom: Spacing.md,
   },
-  loading: { paddingVertical: Spacing.xxl, alignItems: 'center' },
   offerCard: {
     flexDirection: 'row',
     gap: Spacing.sm,

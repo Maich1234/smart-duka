@@ -1,5 +1,6 @@
+import { LoadingState } from '@/components/ui/LoadingState';
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { AnimatedPressable } from '@/components/ui/AnimatedPressable';
 import { useAlert } from '@/context/AlertContext';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -178,12 +179,7 @@ export const PaymentsSection: React.FC<Props> = ({ onChange }) => {
   // ─── Loading state ─────────────────────────────────────────────────────────
 
   if (view === 'loading') {
-    return (
-      <View style={styles.loadingWrap}>
-        <ActivityIndicator color={Colors.primary} size="small" />
-        <Text style={styles.loadingText}>Loading payment settings...</Text>
-      </View>
-    );
+    return <LoadingState fullscreen={false} size={56} />;
   }
 
   // ─── No config: invite to connect ─────────────────────────────────────────
@@ -427,18 +423,6 @@ const styles = StyleSheet.create({
   },
   verifyBtn: { width: '100%' },
   // Loading
-  loadingWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    padding: Spacing.lg,
-    justifyContent: 'center',
-  },
-  loadingText: {
-    fontSize: Typography.size.small,
-    color: Colors.textSecondary,
-    fontFamily: Typography.fontFamily,
-  },
   // Connect card
   connectCard: {
     borderRadius: 14,

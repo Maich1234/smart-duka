@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { ProductAnalyticsSetting } from '@/components/profile/ProductAnalyticsSetting';
 import { AnimatedPressable } from '@/components/ui/AnimatedPressable';
 import { router, type Href } from 'expo-router';
 import { openLegal, type LegalDocument } from '@/utils/openLegal';
@@ -47,6 +48,7 @@ export const LegalSection: React.FC<{ closeAccountHref: Href }> = ({ closeAccoun
       </AnimatedPressable>
     ))}
 
+    <ProductAnalyticsSetting />
     <AnimatedPressable
       onPress={() => router.push(closeAccountHref)}
       style={[styles.row, styles.rowDivided]}

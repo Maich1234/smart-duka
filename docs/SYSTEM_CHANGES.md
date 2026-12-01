@@ -130,7 +130,7 @@ native. Mitigated by §3.11 (a small offline "first aid" set stays in-app).
 **§3.22 has its own ordering, independent of the above:** `smart-duka-marketing`
 must be deployed, verified, and attached to `duqana.co.ke` *before*
 `smart-duka-web`'s marketing-page-deletion commit is pushed — that push also
-detaches `smart-duka-web` from `duqana.co.ke` in favor of `app.duqana.co.ke`.
+detaches `smart-duka-web` from `duqana.co.ke` in favor of the former dashboard subdomain.
 Pushing it first leaves `duqana.co.ke` serving a dashboard redirect with no
 marketing site behind it.
 
@@ -308,7 +308,7 @@ location.
 
 **Must also be declared:** business data is sent to **Google Gemini**
 (`services/ai/geminiClient.js`) — a third-party data share. The in-app privacy
-sheet at `components/profile/DukanaAiSection.tsx:105` is good practice but
+sheet at `components/profile/DuQanaAiSection.tsx:105` is good practice but
 is not a substitute for either the policy or the Data Safety form.
 
 **Fix.** Write `/privacy` and `/terms` pages, wire up every dead link,
@@ -597,7 +597,7 @@ separate Next.js project holding everything that was public in
 
 **Domain split:** `smart-duka-marketing` takes over `https://duqana.co.ke`
 (the root domain visitors expect for a marketing site); `smart-duka-web`
-moves to `https://app.duqana.co.ke`. `smart-duka-web`'s root route (`/`) is
+moved to the former dashboard subdomain. `smart-duka-web`'s root route (`/`) is
 now just a redirect to `/owner/dashboard`, which already sends logged-out
 visitors to `/login` and staff to `/staff/dashboard`.
 
@@ -638,7 +638,7 @@ Recorded so future audits don't re-litigate these:
 1. ~~Confirm the production web domain.~~ **Resolved, then split in two** — see
    §3.20 for the original single-host decision and §3.22 for why it became
    `https://duqana.co.ke` (marketing, `smart-duka-marketing`) and
-   `https://app.duqana.co.ke` (the dashboard app, `smart-duka-web`).
+   the former dashboard subdomain. The current public URL for both sets of routes is `https://duqana.co.ke`.
 2. **Submit the Play Data Safety form.** The pages exist (§3.6) but the form is
    a Play Console action nobody can do from the repo. It must declare: name,
    email, phone, financial transaction data, device IDs, county/sub-county —

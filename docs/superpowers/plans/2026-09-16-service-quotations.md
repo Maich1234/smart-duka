@@ -1977,7 +1977,7 @@ export const sendQuotationEmail = async (req, res) => {
   }
 
   const shop = req.user.shop;
-  const publicLink = `${process.env.PUBLIC_WEB_URL || 'https://app.duqana.co.ke'}/q/${signQuotationToken(quotation._id)}`;
+  const publicLink = `${process.env.PUBLIC_WEB_URL || 'https://duqana.co.ke'}/q/${signQuotationToken(quotation._id)}`;
   const { subject, html } = buildQuotationEmail(quotation, shop, publicLink);
   const pdfBuffer = await renderQuotationPdf({
     quoteNumber: quotation.quoteNumber,

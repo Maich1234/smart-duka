@@ -97,7 +97,7 @@ export default function StaffInventory() {
           />
         )}
         contentContainerStyle={{ paddingBottom: tabBarHeight + Spacing.lg }}
-        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} />}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} />}
         ListEmptyComponent={<EmptyState title="No products found" />}
       />
     </View>

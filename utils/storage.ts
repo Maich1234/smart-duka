@@ -6,7 +6,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
  */
 export const clearAll = async (): Promise<void> => {
   await AsyncStorage.multiRemove([
-    'auth-storage',    // Zustand persist key (authStore.ts)
     'dukana.cache', // React Query persist key (_layout.tsx)
   ]);
 };

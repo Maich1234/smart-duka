@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { AnimatedPressable } from '@/components/ui/AnimatedPressable';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQuery, useMutation, keepPreviousData } from '@tanstack/react-query';
+import { ListSkeleton } from '@/components/ui/ListSkeleton';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { BottomSheet, SheetScrollBody, SheetFooter } from '@/components/ui/BottomSheet';
@@ -37,7 +38,7 @@ export const SupplierPickerSheet: React.FC<SupplierPickerSheetProps> = ({ visibl
 
   const { value: search, query: searchQuery, onChange: setSearch } = useSearch('purchase_suppliers');
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['suppliers', searchQuery],
     queryFn: () => getSuppliers({ search: searchQuery, limit: 20 }),
     enabled: visible,
@@ -115,12 +116,16 @@ export const SupplierPickerSheet: React.FC<SupplierPickerSheetProps> = ({ visibl
           </AnimatedPressable>
 
           {isLoading ? (
-            <ActivityIndicator style={styles.loading} color={Colors.primary} />
+            <ListSkeleton rows={3} compact label="Loading suppliers" />
+          ) : isError && !data ? (
+            <Button title="Retry loading suppliers" variant="outline" onPress={() => { void refetch(); }} />
           ) : suppliers.length > 0 ? (
             <View style={styles.list}>
               {suppliers.map((s, index) => (
                 <AnimatedPressable
                   key={s._id}
+                  accessibilityRole="button"
+                  accessibilityLabel={[s.name, s.location].filter(Boolean).join(", ")}
                   style={[styles.supplierRow, index < suppliers.length - 1 && styles.supplierRowBorder]}
                   onPress={() => { handleClose(); onSelect({ supplierId: s._id, supplierName: s.name }); }}
                 >
@@ -176,7 +181,6 @@ const styles = StyleSheet.create({
   actionIconWrap: { width: 30, height: 30, borderRadius: 10, backgroundColor: Colors.primarySubtle, alignItems: 'center', justifyContent: 'center' },
   actionText: { fontSize: Typography.size.small, fontFamily: Typography.fontFamilySemiBold, color: Colors.primary },
 
-  loading: { marginVertical: Spacing.md },
 
   list: { marginTop: Spacing.sm, borderRadius: BorderRadius.md, borderWidth: 1, borderColor: Colors.border, overflow: 'hidden' },
   supplierRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, padding: Spacing.sm },

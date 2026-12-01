@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useAuthStore } from '@/store/authStore';
 import { useAlert } from '@/context/AlertContext';
-import { updateShopConfig, type ShopConfigResponse, type UpdateShopConfigData } from '@/services/shop';
+import { updateAiConsent, updateShopConfig, type ShopConfigResponse, type UpdateShopConfigData } from '@/services/shop';
 
-type BooleanShopConfigField = Extract<
+type BooleanShopConfigField = 'aiEnabled' | Extract<
   keyof UpdateShopConfigData,
-  'shiftManagementEnabled' | 'showStaffCommission' | 'purchasingEnabled' | 'aiEnabled' | 'barcodeScanningEnabled'
+  'shiftManagementEnabled' | 'showStaffCommission' | 'purchasingEnabled' | 'barcodeScanningEnabled'
 >;
 
 /**
@@ -26,19 +27,28 @@ export function useShopConfigToggle(
   const [toggling, setToggling] = useState(false);
 
   const handleToggle = async (enabled: boolean) => {
+    const account = useAuthStore.getState().user;
+    const isCurrentAccount = () => useAuthStore.getState().user?._id === account?._id &&
+      useAuthStore.getState().user?.shop?._id === account?.shop?._id;
     const previous = queryClient.getQueryData<ShopConfigResponse>(['shopConfig']);
-    queryClient.setQueryData<ShopConfigResponse>(['shopConfig'], (old) =>
+    if (field !== 'aiEnabled') queryClient.setQueryData<ShopConfigResponse>(['shopConfig'], (old) =>
       old ? { ...old, data: { ...old.data, [field]: enabled } } : old
     );
     setToggling(true);
     try {
-      await updateShopConfig({ [field]: enabled } as UpdateShopConfigData);
+      const saved = field === 'aiEnabled'
+        ? await updateAiConsent(enabled)
+        : await updateShopConfig({ [field]: enabled });
+      if (!isCurrentAccount()) return;
+      if (field === 'aiEnabled') queryClient.setQueryData(['shopConfig'], saved);
       queryClient.invalidateQueries({ queryKey: ['shopConfig'] });
       extraInvalidateKeys.forEach((key) => queryClient.invalidateQueries({ queryKey: key }));
       toast({ type: 'success', message: enabled ? messages.on : messages.off });
     } catch (error: any) {
-      queryClient.setQueryData(['shopConfig'], previous);
-      toast({ type: 'error', message: error.response?.data?.message || 'Could not update the setting' });
+      if (!isCurrentAccount()) return;
+      if (field !== 'aiEnabled') queryClient.setQueryData(['shopConfig'], previous);
+      else void queryClient.invalidateQueries({ queryKey: ['shopConfig'] });
+      toast({ type: 'error', message: error.response?.data?.message || error.message || 'Could not update the setting' });
     } finally {
       setToggling(false);
     }

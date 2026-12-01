@@ -20,14 +20,14 @@ export default function DataReportsSettingsScreen() {
           <SettingsCard>
             <SettingsRow
               icon="bar-chart-outline"
-              title="Reports"
+              title="Sales Reports"
               subtitle="Sales, inventory & staff performance"
               onPress={() => router.push('/(owner)/reports')}
             />
             <SettingsRowDivider />
             <SettingsRow
               icon="book-outline"
-              title="Business Books"
+              title="Financial Records"
               subtitle="Financial records for tax and accounting"
               onPress={() => router.push('/(owner)/books')}
             />

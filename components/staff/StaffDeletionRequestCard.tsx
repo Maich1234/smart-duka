@@ -1,12 +1,10 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { BottomSheet, SheetScrollBody, SheetFooter } from '@/components/ui/BottomSheet';
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
 import { useAlert } from '@/context/AlertContext';
-import { approveStaffDeletion, declineStaffDeletion } from '@/services/staff';
+import { approveStaffDeletion } from '@/services/staff';
 import { formatDate } from '@/utils/formatters';
 import { Colors } from '@/constants/Colors';
 import { Typography } from '@/constants/Typography';
@@ -29,18 +27,7 @@ interface StaffDeletionRequestCardProps {
   onResolved?: () => void;
 }
 
-/**
- * The owner's half of a staff account-closure request.
- *
- * A cashier's account carries the shop's sales and shift history, so the owner
- * decides — but only until the backend's approval window expires, at which
- * point an unanswered request proceeds on its own. That deadline is stated
- * plainly here rather than left as a surprise, because a request that lapses
- * looks identical to one the owner approved.
- *
- * Approving does not delete anything today: it starts the same cooling-off
- * window every closure gets, and the staff member can still call it off.
- */
+/** The owner can start the cooling-off period early. */
 export const StaffDeletionRequestCard: React.FC<StaffDeletionRequestCardProps> = ({
   staffId,
   staffName,
@@ -51,8 +38,6 @@ export const StaffDeletionRequestCard: React.FC<StaffDeletionRequestCardProps> =
 }) => {
   const queryClient = useQueryClient();
   const { alert, toast } = useAlert();
-  const [declineOpen, setDeclineOpen] = useState(false);
-  const [reason, setReason] = useState('');
 
   // ['staff'] prefix-matches the detail query (['staff', id]) too, so this one
   // call covers the list, the badge and whichever profile is open.
@@ -74,24 +59,6 @@ export const StaffDeletionRequestCard: React.FC<StaffDeletionRequestCardProps> =
         message: error?.response?.data?.message || 'Could not approve the request. Please try again.',
       }),
   });
-
-  const declineMutation = useMutation({
-    mutationFn: () => declineStaffDeletion(staffId, reason.trim() || undefined),
-    onSuccess: (res) => {
-      setDeclineOpen(false);
-      setReason('');
-      invalidate();
-      toast({ type: 'success', message: res.message });
-      onResolved?.();
-    },
-    onError: (error: any) =>
-      toast({
-        type: 'error',
-        message: error?.response?.data?.message || 'Could not decline the request. Please try again.',
-      }),
-  });
-
-  const busy = approveMutation.isPending || declineMutation.isPending;
 
   const handleApprove = () => {
     alert({
@@ -135,52 +102,16 @@ export const StaffDeletionRequestCard: React.FC<StaffDeletionRequestCardProps> =
 
         <View style={styles.actions}>
           <Button
-            title="Decline"
-            variant="outline"
-            onPress={() => setDeclineOpen(true)}
-            disabled={busy}
-            style={styles.actionBtn}
-          />
-          <Button
             title="Approve"
             variant="danger"
             onPress={handleApprove}
             loading={approveMutation.isPending}
-            disabled={busy}
+            disabled={approveMutation.isPending}
             style={styles.actionBtn}
           />
         </View>
       </View>
 
-      <BottomSheet visible={declineOpen} onClose={() => !busy && setDeclineOpen(false)}>
-        <SheetScrollBody>
-        <View style={styles.sheet}>
-          <Text style={styles.sheetTitle}>Decline this request?</Text>
-          <Text style={styles.sheetBody}>
-            {staffName}&apos;s account stays open and they&apos;ll be told you declined. They can ask
-            again, so it&apos;s worth saying why.
-          </Text>
-          <Input
-            label="Reason (optional)"
-            placeholder="e.g. Finish this month's stock take first"
-            value={reason}
-            onChangeText={setReason}
-            multiline
-            maxLength={300}
-          />
-        </View>
-        </SheetScrollBody>
-
-        <SheetFooter>
-          <Button
-            title="Decline request"
-            variant="danger"
-            onPress={() => declineMutation.mutate()}
-            loading={declineMutation.isPending}
-          />
-          <Button title="Cancel" variant="ghost" onPress={() => setDeclineOpen(false)} disabled={busy} />
-        </SheetFooter>
-      </BottomSheet>
     </>
   );
 };
@@ -230,16 +161,4 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: Spacing.sm, marginTop: 2 },
   actionBtn: { flex: 1 },
 
-  sheet: { padding: Spacing.lg, gap: Spacing.sm },
-  sheetTitle: {
-    fontSize: Typography.size.h3,
-    fontFamily: Typography.fontFamilyBold,
-    color: Colors.textPrimary,
-  },
-  sheetBody: {
-    fontSize: Typography.size.body,
-    fontFamily: Typography.fontFamily,
-    color: Colors.textSecondary,
-    lineHeight: 22,
-  },
 });

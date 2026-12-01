@@ -148,7 +148,7 @@ export const CustomerAccountScreen: React.FC<CustomerAccountScreenProps> = ({ cu
       <ScreenHeader title={customer.name} />
       <ScrollView
         contentContainerStyle={{ paddingBottom: tabBarHeight + Spacing.xl }}
-        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} />}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} />}
       >
         {account ? (
           <Animated.View entering={FadeInDown.duration(Motion.duration.slow)} style={styles.balanceCard}>

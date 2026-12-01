@@ -300,7 +300,7 @@ export const SelectPicker: React.FC<SelectPickerProps> = ({
                           <Text style={[styles.optionLabel, styles.customOptionLabel]}>{customLabel}</Text>
                         </View>
                       </AnimatedPressable>
-                    ) : null
+                    ) : undefined
                   }
                 />
               </Animated.View>

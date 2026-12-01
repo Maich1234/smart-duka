@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, Image, StyleSheet } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
+import { useAuthStore } from '@/store/authStore';
+import { getCachedReceiptLogo, onReceiptLogoCached } from '@/utils/receiptBranding';
 import { Sale } from '@/services/sales';
 import { HelpLink } from '@/components/help/HelpLink';
 import { Colors } from '@/constants/Colors';
@@ -35,10 +37,21 @@ export const ReceiptPreview: React.FC<ReceiptPreviewProps> = ({
   logoUrl,
   motto,
 }) => {
+  const shopId = useAuthStore((state) => state.user?.shop?._id);
+  const [cachedLogo, setCachedLogo] = useState<{ shopId?: string; source?: string; image?: string }>();
+  useEffect(() => {
+    const load = () => setCachedLogo({ shopId, source: logoUrl, image: getCachedReceiptLogo(shopId, logoUrl) });
+    const unsubscribe = onReceiptLogoCached((changedShopId) => {
+      if (changedShopId === shopId) load();
+    });
+    load();
+    return unsubscribe;
+  }, [shopId, logoUrl]);
+  const logo = cachedLogo?.shopId === shopId && cachedLogo?.source === logoUrl ? cachedLogo?.image : undefined;
   return (
     <View style={styles.receipt}>
-      {!!logoUrl && (
-        <Image source={{ uri: logoUrl }} style={styles.logo} resizeMode="contain" />
+      {!!logo && (
+        <Image source={{ uri: logo }} style={styles.logo} resizeMode="contain" />
       )}
       <Text style={styles.shopName}>{shopName}</Text>
       {!!motto && <Text style={styles.motto}>{motto}</Text>}

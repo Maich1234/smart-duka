@@ -210,18 +210,6 @@ export const approveStaffDeletion = async (
   return response.data;
 };
 
-/**
- * Owner declines a closure request. The reason is relayed verbatim to the
- * staff member, who is free to ask again.
- */
-export const declineStaffDeletion = async (
-  id: string,
-  reason?: string,
-): Promise<{ success: boolean; message: string }> => {
-  const response = await api.post(`/staff/${id}/deletion-request/decline`, { reason: reason ?? '' });
-  return response.data;
-};
-
 export interface PermissionsResponse {
   success: boolean;
   data: Permission[];

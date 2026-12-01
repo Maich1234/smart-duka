@@ -41,7 +41,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const printer = usePrinterStore((s) => s.printer);
 
   const handlePrint = async (target: PrintTarget) => {
-    if (!sale) return;
+    if (!sale || printing) return;
     setPrinting(target);
     try {
       const outcome = await printSale(
@@ -53,9 +53,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       if (outcome.fallbackReason) {
         toast({ type: 'warning', message: `${outcome.fallbackReason} Using the system printer instead.` });
       }
-    } catch {
-      // Most rejections here are the user dismissing the system print sheet,
-      // not a real failure — keep the receipt open so they can simply retry.
+    } catch (error) {
+      if (!/cancell?ed/i.test(error instanceof Error ? error.message : '')) {
+        toast({ type: 'error', message: 'Could not open the receipt output. Retry or choose Share receipt PDF.' });
+      }
     } finally {
       setPrinting(null);
     }
@@ -64,8 +65,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   if (!sale) return null;
 
   return (
-    <BottomSheet visible={visible} onClose={onClose}>
-      <Text style={styles.heading}>Sale Complete</Text>
+    <BottomSheet visible={visible} onClose={onClose} dismissible={printing === null}>
+      <Text style={styles.heading}>{sale.invoiceNumber.startsWith('PENDING-') ? 'Sale saved on this device' : 'Sale complete'}</Text>
+      {sale.invoiceNumber.startsWith('PENDING-') && (
+        <Text>Server invoice number will be available after sync.</Text>
+      )}
 
       <ScrollView
         style={styles.scroll}
@@ -90,20 +94,29 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         leftIcon={printer ? 'print' : undefined}
         onPress={() => handlePrint('bluetooth')}
         loading={printing === 'bluetooth'}
+        disabled={printing !== null}
         style={styles.printBtn}
       />
       {/* Escape hatch once a Bluetooth printer is saved: PDF, sharing, or a
           different printer entirely without unpairing the counter's one. */}
       {printer && (
         <Button
-          title="System printer / PDF"
+          title="System printer"
           variant="ghost"
           onPress={() => handlePrint('system')}
           loading={printing === 'system'}
+          disabled={printing !== null}
           style={styles.printBtn}
         />
       )}
-      <Button title="Done" variant="outline" onPress={onClose} />
+      <Button
+        title="Share receipt PDF"
+        variant="ghost"
+        onPress={() => handlePrint('pdf')}
+        loading={printing === 'pdf'}
+        disabled={printing !== null}
+      />
+      <Button title="Done" variant="outline" onPress={onClose} disabled={printing !== null} />
     </BottomSheet>
   );
 };

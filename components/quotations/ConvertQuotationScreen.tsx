@@ -16,12 +16,13 @@ import { useAlert } from '@/context/AlertContext';
 import { useTabBarHeight } from '@/hooks/useTabBarHeight';
 import { useShopConfig } from '@/hooks/useShopConfig';
 import { usePermission } from '@/utils/permissions';
+import { draftAccountKey } from '@/store/accountDraftStorage';
 import { useAuthStore } from '@/store/authStore';
 import { usePendingQuotationMpesaStore, type PendingQuotationMpesaPayment } from '@/store/pendingQuotationMpesaStore';
 import { getQuotationById, convertQuotation } from '@/services/quotations';
 import { getCustomerById, type CreditAccount } from '@/services/customers';
 import { getPaymentStatus } from '@/services/paymentConfig';
-import { getTransactionStatus } from '@/services/mpesa';
+import { getTransactionStatus, isFinalMpesaFailure, isMpesaPaymentRecorded } from '@/services/mpesa';
 import {
   resolveSaleMethods,
   methodIcon,
@@ -66,6 +67,12 @@ export const ConvertQuotationScreen: React.FC<ConvertQuotationScreenProps> = ({ 
   const tabBarHeight = useTabBarHeight();
   const currency = useAuthStore((s) => s.user?.shop?.currency);
   const shopId = useAuthStore((s) => s.user?.shop?._id) ?? '';
+  const account = useAuthStore((s) => draftAccountKey(s.user));
+  const isActiveAccount = () => !!account && account === draftAccountKey(useAuthStore.getState().user);
+  const getPendingPayment = () => isActiveAccount() ? usePendingQuotationMpesaStore.getState().payment : null;
+  const clearPendingPayment = (id: string) => {
+    if (isActiveAccount()) usePendingQuotationMpesaStore.getState().clear(id);
+  };
   const { toast, alert } = useAlert();
   const queryClient = useQueryClient();
   const canConvert = usePermission('convert_quotation_to_sale');
@@ -131,7 +138,9 @@ export const ConvertQuotationScreen: React.FC<ConvertQuotationScreenProps> = ({ 
   const { mutate: submitConvert, isPending } = useMutation({
     mutationFn: (payload: { paymentMethod: string; mpesaTransactionId?: string; mpesaReceiptNumber?: string }) =>
       convertQuotation(quotationId, payload),
-    onSuccess: ({ data }) => {
+    onSuccess: ({ data }, submitted) => {
+      if (!isActiveAccount()) return;
+      if (submitted.mpesaTransactionId) clearPendingPayment(submitted.mpesaTransactionId);
       queryClient.invalidateQueries({ queryKey: ['quotations'] });
       // Mirrors PosScreen's own checkout onSuccess (the real-network-round-trip
       // branch, which this always is — conversion is never queued offline):
@@ -152,6 +161,9 @@ export const ConvertQuotationScreen: React.FC<ConvertQuotationScreenProps> = ({ 
       router.replace(basePath as never);
     },
     onError: (error) => {
+      if (!isActiveAccount()) return;
+      const pending = getPendingPayment();
+      if (pending?.quotationId === quotationId) setPendingBanner(pending);
       toast({ type: 'error', message: mutationErrorMessage(error, 'Could not convert this quotation.') });
     },
   });
@@ -166,13 +178,17 @@ export const ConvertQuotationScreen: React.FC<ConvertQuotationScreenProps> = ({ 
   // (never the till's own store — a record from either could otherwise be
   // misread as the other's).
   const checkPendingPayment = React.useCallback((payment: PendingQuotationMpesaPayment) => {
+    if (!payment.transactionId) {
+      setPendingBanner(payment);
+      return;
+    }
     return getTransactionStatus(payment.transactionId)
       .then((res) => {
         // The modal can already be open and polling this same transaction
         // itself (reopened via the banner's "Check" button) by the time this
         // resolves — acting here too would pop a second, conflicting outcome
         // on top of it.
-        if (mpesaVisibleRef.current) return;
+        if (mpesaVisibleRef.current || getPendingPayment()?.transactionId !== payment.transactionId) return;
         const s = res.data.status;
         if (s === 'success') {
           setPendingBanner(null);
@@ -181,29 +197,44 @@ export const ConvertQuotationScreen: React.FC<ConvertQuotationScreenProps> = ({ 
             title: 'M-Pesa Payment Confirmed',
             message: `A payment of ${formatCurrency(payment.amount, currency)} from ${payment.phoneNumber} has gone through. Record this sale now?`,
             buttons: [
-              { label: 'Already recorded', variant: 'ghost', onPress: () => usePendingQuotationMpesaStore.getState().clear() },
+              {
+                label: 'Check for existing sale',
+                variant: 'ghost',
+                onPress: async () => {
+                  const recorded = await isMpesaPaymentRecorded(payment.transactionId, res.data.mpesaReceiptNumber);
+                  if (getPendingPayment()?.transactionId !== payment.transactionId) return;
+                  if (recorded) {
+                    clearPendingPayment(payment.transactionId);
+                    setPendingBanner(null);
+                    toast({ type: 'success', message: 'This payment is already linked to a sale.' });
+                  } else {
+                    setPendingBanner(payment);
+                    toast({ type: 'warning', message: 'Could not confirm an existing sale. The payment is still saved for review.' });
+                  }
+                },
+              },
               {
                 label: 'Record Sale',
                 onPress: () => {
-                  usePendingQuotationMpesaStore.getState().clear();
+                  if (!isActiveAccount() || getPendingPayment()?.transactionId !== payment.transactionId) return;
                   submitConvert({ paymentMethod: MPESA_METHOD_KEY, mpesaTransactionId: payment.transactionId });
                 },
               },
             ],
           });
-        } else if (s === 'pending') {
-          setPendingBanner(payment);
-        } else {
-          // failed / cancelled / timeout — nothing was charged, safe to drop.
-          usePendingQuotationMpesaStore.getState().clear();
+        } else if (isFinalMpesaFailure(s)) {
+          clearPendingPayment(payment.transactionId);
           setPendingBanner(null);
           toast({
             type: 'info',
-            message: `A pending M-Pesa payment of ${formatCurrency(payment.amount, currency)} to ${payment.phoneNumber} did not complete.`,
+            message: `The M-Pesa payment of ${formatCurrency(payment.amount, currency)} did not complete.`,
           });
+        } else {
+          setPendingBanner(payment);
         }
       })
       .catch(() => {
+        if (mpesaVisibleRef.current || getPendingPayment()?.transactionId !== payment.transactionId) return;
         // No connection right now — keep watching/showing the banner rather
         // than guessing either way.
         setPendingBanner(payment);
@@ -215,12 +246,12 @@ export const ConvertQuotationScreen: React.FC<ConvertQuotationScreenProps> = ({ 
   // this screen knows which shop and which quotation it's for.
   useEffect(() => {
     if (!shopId || !quotationId) return;
-    const payment = usePendingQuotationMpesaStore.getState().payment;
+    const payment = getPendingPayment();
     if (!payment) return;
     if (payment.shopId !== shopId) {
       // Stale record from a different shop/login — never ask about money
       // that isn't this shop's to begin with.
-      usePendingQuotationMpesaStore.getState().clear();
+      clearPendingPayment(payment.transactionId);
       return;
     }
     if (payment.quotationId !== quotationId) {
@@ -241,7 +272,7 @@ export const ConvertQuotationScreen: React.FC<ConvertQuotationScreenProps> = ({ 
   // Pauses while the modal itself is open so the two don't poll the same
   // transaction at once.
   useEffect(() => {
-    if (!pendingBanner || mpesaVisible) return;
+    if (!pendingBanner?.transactionId || mpesaVisible) return;
     const remaining = MAX_BACKGROUND_WATCH_MS - (Date.now() - new Date(pendingBanner.createdAt).getTime());
     if (remaining <= 0) return;
 
@@ -288,6 +319,16 @@ export const ConvertQuotationScreen: React.FC<ConvertQuotationScreenProps> = ({ 
   const handleConvert = () => {
     if (!activeMethod || !quotation) return;
     if (activeMethod === MPESA_METHOD_KEY && mpesaEnabled) {
+      const pending = getPendingPayment();
+      if (pending) {
+        if (pending.quotationId !== quotationId) {
+          toast({ type: 'warning', message: 'An earlier quotation has an unresolved M-Pesa payment. Open that quotation to check it.' });
+          return;
+        }
+        setResumePayment(pending);
+        setMpesaVisible(true);
+        return;
+      }
       if (!isValidKenyanPhone(quotation.customerSnapshot.phone ?? '')) {
         toast({ type: 'error', message: 'This customer has no valid M-Pesa number on file.' });
         return;
@@ -307,7 +348,7 @@ export const ConvertQuotationScreen: React.FC<ConvertQuotationScreenProps> = ({ 
   const handleMpesaSuccess = (transactionId: string | null, mpesaReceiptNumber: string | null) => {
     setMpesaVisible(false);
     setResumePayment(null);
-    usePendingQuotationMpesaStore.getState().clear();
+    if (!isActiveAccount()) return;
     submitConvert({
       paymentMethod: MPESA_METHOD_KEY,
       mpesaTransactionId: transactionId ?? undefined,
@@ -343,9 +384,9 @@ export const ConvertQuotationScreen: React.FC<ConvertQuotationScreenProps> = ({ 
             }}
             style={styles.recoveryBannerBtn}
             accessibilityRole="button"
-            accessibilityLabel="Check M-Pesa payment status"
+            accessibilityLabel={pendingBanner.transactionId ? "Check M-Pesa payment status" : "Resume M-Pesa payment"}
           >
-            <Text style={styles.recoveryBannerBtnText}>Check</Text>
+            <Text style={styles.recoveryBannerBtnText}>{pendingBanner.transactionId ? 'Check' : 'Resume'}</Text>
           </AnimatedPressable>
           <AnimatedPressable
             onPress={() => setPendingBanner(null)}
@@ -454,32 +495,47 @@ export const ConvertQuotationScreen: React.FC<ConvertQuotationScreenProps> = ({ 
           // the transaction never got a chance to resolve on its own, don't
           // just drop it — surface the banner immediately and let the
           // background watcher keep checking.
-          const stillOpen = usePendingQuotationMpesaStore.getState().payment;
+          const stillOpen = getPendingPayment();
           if (stillOpen && stillOpen.quotationId === quotationId) setPendingBanner(stillOpen);
           setResumePayment(null);
         }}
         onSuccess={handleMpesaSuccess}
-        onResolved={() => {
-          // Polling itself determined this is dead — nothing left to watch.
-          usePendingQuotationMpesaStore.getState().clear();
+        onResolved={(_status, transactionId) => {
+          if (getPendingPayment()?.transactionId !== transactionId) return;
+          clearPendingPayment(transactionId);
           setPendingBanner(null);
         }}
-        resumeTransactionId={resumePayment?.transactionId}
-        onInitiated={
-          resumePayment
-            ? undefined
-            : (transactionId) => {
-                if (!shopId || !quotation) return;
-                usePendingQuotationMpesaStore.getState().set({
-                  quotationId,
-                  transactionId,
-                  shopId,
-                  phoneNumber: quotation.customerSnapshot.phone || '',
-                  amount: quotation.total,
-                  createdAt: new Date().toISOString(),
-                });
-              }
-        }
+        resumeTransactionId={resumePayment?.transactionId || undefined}
+        resumeRequestKey={resumePayment?.requestKey}
+        onPrepareAttempt={async (requestKey) => {
+          if (!shopId || !quotation || !isActiveAccount()) throw new Error('Checkout is no longer active.');
+          const pending = getPendingPayment();
+          if (pending && (pending.transactionId || pending.requestKey !== requestKey)) {
+            throw new Error('Check the earlier M-Pesa payment before sending a new request.');
+          }
+          await usePendingQuotationMpesaStore.getState().set({
+            transactionId: '',
+            requestKey,
+            shopId,
+            phoneNumber: resumePayment?.phoneNumber ?? (quotation.customerSnapshot.phone ?? ''),
+            amount: resumePayment?.amount ?? quotation.total,
+              quotationId,
+            createdAt: pending?.createdAt ?? new Date().toISOString(),
+          });
+          if (!isActiveAccount()) throw new Error('Checkout is no longer active.');
+        }}
+        onInitiated={(transactionId, requestKey) => {
+          const pending = getPendingPayment();
+          if (pending && pending.requestKey === requestKey) {
+            void usePendingQuotationMpesaStore.getState().set({ ...pending, transactionId }).catch(() => {});
+          }
+        }}
+        onRejectedAttempt={(requestKey) => {
+          const pending = getPendingPayment();
+          if (!pending || pending.requestKey !== requestKey || pending.transactionId) return;
+          clearPendingPayment('');
+          setPendingBanner(null);
+        }}
       />
 
       {quotation && (

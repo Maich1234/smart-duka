@@ -95,6 +95,7 @@ export const ActiveShiftBar: React.FC = () => {
 
 interface ShiftGateProps {
   children: React.ReactNode;
+  readOnly?: boolean;
 }
 
 /**
@@ -105,7 +106,7 @@ interface ShiftGateProps {
  * data: a flaky connection kept re-triggering the old loading branch, tearing
  * down and remounting the entire till on every fetch cycle.
  */
-export const ShiftGate: React.FC<ShiftGateProps> = ({ children }) => {
+export const ShiftGate: React.FC<ShiftGateProps> = ({ children, readOnly = false }) => {
   const { enabled, shift } = useShift();
   const [starting, setStarting] = useState(false);
   const [ending, setEnding] = useState(false);
@@ -114,7 +115,7 @@ export const ShiftGate: React.FC<ShiftGateProps> = ({ children }) => {
 
   return (
     <ShiftEndContext.Provider value={{ requestEnd: () => setEnding(true) }}>
-      {shift ? (
+      {shift || readOnly ? (
         children
       ) : (
         <View style={styles.gate}>

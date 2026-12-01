@@ -62,7 +62,7 @@ DuQana is a mobile-first Point-of-Sale (POS) system for Kenyan small businesses.
 | Validation | Joi |
 | File uploads | Cloudinary |
 | Push notifications | Firebase Admin SDK |
-| SMS | Africa's Talking REST API |
+| SMS | Bonga SMS API |
 | Credential encryption | Node.js built-in `crypto` (AES-256-GCM) |
 | Scheduled jobs | Vercel Cron |
 | Logging | Morgan |
@@ -122,7 +122,7 @@ smart-duka-backend/             # Backend (Express)
 │   │                           #   PaymentConfig, MpesaTransaction, PaymentVerificationSession, AuditLog
 │   ├── controllers/
 │   ├── services/               # pricingEngine, mpesaService, encryptionService,
-│   │                           #   africasTalkingService, otpService, auditLogService
+│   │                           #   bongaSmsService, otpService, auditLogService
 │   ├── validations/            # Joi schemas for all endpoints
 │   ├── middlewares/            # auth (protect, ownerOnly, staffOrOwner),
 │   │                           #   validate, requireVerificationToken, rateLimiter
@@ -166,8 +166,8 @@ APP_SCHEME    = 'duqana'                        // deep-link scheme
 | `FIREBASE_PRIVATE_KEY` | Firebase Admin SDK |
 | `CLOUDINARY_CLOUD_NAME/API_KEY/API_SECRET` | Profile photo & product image storage |
 | `ENCRYPTION_KEY` | 32+ char secret for AES-256-GCM credential encryption — **never change after first use** |
-| `AT_USERNAME` | Africa's Talking username (`sandbox` for testing) |
-| `AT_API_KEY` | Africa's Talking API key |
+| `BONGA_API_TOKEN` | Bonga API token with the messages scope |
+| `BONGA_SENDER_ID` | UUID of the approved, active Bonga sender ID |
 | `MPESA_CALLBACK_URL` | Public HTTPS URL Safaricom POSTs STK Push results to |
 | `MPESA_REVERSAL_RESULT_URL` | (Optional) Public HTTPS URL for Transaction Reversal (refund) results — defaults to `MPESA_CALLBACK_URL` with `/callback` replaced by `/reversal-result` |
 
@@ -332,7 +332,7 @@ Located inside the collapsible "Payments" section in the owner's Profile screen.
 
 **Identity verification gate:**
 Before any sensitive payment action (viewing config, saving credentials, disconnecting), the owner must complete identity verification:
-1. Choose delivery method: **SMS** (Africa's Talking) or **Email** (SMTP)
+1. Choose delivery method: **SMS** (Bonga) or **Email** (SMTP)
 2. Enter the 6-digit OTP delivered to their registered phone/email
 3. A 10-minute verification session token is issued (JWT, in-memory only — never AsyncStorage)
 4. All subsequent config API calls include this token as `X-Verification-Token` header

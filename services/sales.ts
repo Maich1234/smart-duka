@@ -49,6 +49,7 @@ export interface Sale {
   // M-Pesa fields (populated for mpesa payment method)
   mpesaTransactionId?: string;
   mpesaReceiptNumber?: string;
+  mpesaVerificationStatus?: 'verified' | 'unverified';
   /** 'voided'/'refunded' sales stay in history but are excluded from all revenue stats */
   status?: 'completed' | 'voided' | 'refund_pending' | 'refunded';
   voidedAt?: string;
@@ -174,9 +175,10 @@ export interface SaleResponse {
  * checked against a stale balance. Better to say "this one needs a connection"
  * than to promise a debt the shop may not be able to collect.
  */
-export const createSale = async (data: CreateSaleData): Promise<SaleResponse> => {
+export const createSale = async (data: CreateSaleData, idempotencyKey?: string): Promise<SaleResponse> => {
   const response = await api.post('/sales', data, {
     realtimeOnly: data.paymentMethod === CREDIT_METHOD_KEY,
+    _idempotencyKey: idempotencyKey,
   });
   return response.data;
 };

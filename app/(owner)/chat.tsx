@@ -16,6 +16,7 @@ import { UpsellCard, AiDisabledCard } from '@/components/insights/InsightSection
 import { useTabBarHeight } from '@/hooks/useTabBarHeight';
 import { useAiAccess } from '@/hooks/useAiAccess';
 import { useSubscription } from '@/hooks/useSubscription';
+import { reportChatMessage } from '@/services/aiChat';
 import { useAlert } from '@/context/AlertContext';
 import {
   useConversationHistory,
@@ -152,6 +153,25 @@ export default function AiChatScreen() {
     return [...persisted, ...optimistic.turns];
   }, [persisted, optimistic, serverTurnCount, conversationId]);
 
+  const handleReport = (threadId: string, messageId: string) => {
+    alert({
+      type: 'confirm',
+      title: 'Report this response?',
+      message: 'Flag this answer as offensive or unsafe for the Duqana team to review.',
+      buttons: [
+        { label: 'Cancel', variant: 'ghost' },
+        {
+          label: 'Report response',
+          onPress: () => {
+            void reportChatMessage(threadId, messageId)
+              .then(() => toast({ type: 'success', message: 'Response reported' }))
+              .catch(() => toast({ type: 'error', message: 'Could not report the response. Try again.' }));
+          },
+        },
+      ],
+    });
+  };
+
   const handleSend = useCallback(() => {
     const text = inputText.trim();
     if (!text || sendMutation.isPending) return;
@@ -171,7 +191,7 @@ export default function AiChatScreen() {
           turns: [
             { _id: `local-user-${sentAt}`, role: 'user', text },
             {
-              _id: `local-model-${sentAt}`,
+              _id: reply._id ?? `local-model-${sentAt}`,
               role: 'model',
               text: reply.text,
               toolsUsed: reply.toolsUsed,
@@ -357,10 +377,19 @@ export default function AiChatScreen() {
           style={s.list}
           data={messages}
           keyExtractor={(item) => item._id}
-          renderItem={({ item }) => <MessageBubble role={item.role} text={item.text} toolsUsed={item.toolsUsed} />}
+          renderItem={({ item }) => (
+            <MessageBubble
+              role={item.role}
+              text={item.text}
+              toolsUsed={item.toolsUsed}
+              onReport={conversationId && item.role === 'model' && /^[a-f0-9]{24}$/i.test(item._id)
+                ? () => handleReport(conversationId, item._id)
+                : undefined}
+            />
+          )}
           contentContainerStyle={s.listContent}
           keyboardShouldPersistTaps="handled"
-          ListFooterComponent={sendMutation.isPending ? <TypingIndicator /> : null}
+          ListFooterComponent={sendMutation.isPending ? <TypingIndicator /> : undefined}
           onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
         />
       )}

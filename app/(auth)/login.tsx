@@ -138,7 +138,7 @@ export default function LoginScreen() {
               secureTextEntry
               error={errors.password?.message}
               returnKeyType="done"
-              onSubmitEditing={handleSubmit(onSubmit)}
+              onSubmitEditing={() => { void handleSubmit(onSubmit)(); }}
               autoComplete="current-password"
               textContentType="password"
             />

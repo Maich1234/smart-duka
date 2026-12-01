@@ -36,6 +36,7 @@ import { Motion } from '@/constants/Motion';
 import { formatCurrency, formatDate } from '@/utils/formatters';
 import { isOfflineQueued, mutationErrorMessage } from '@/utils/errors';
 import { QueryError } from '@/components/ui/QueryError';
+import { posthog } from '@/services/posthog';
 
 const CATEGORY_ICONS: Record<ExpenseCategory, keyof typeof Ionicons.glyphMap> = {
   rent: 'home-outline',
@@ -96,16 +97,23 @@ export const ExpensesScreen: React.FC = () => {
   });
 
   const saveMutation = useMutation({
+    networkMode: 'always',
     mutationFn: (data: CreateExpenseData) =>
       editingExpense ? updateExpense(editingExpense._id, data) : createExpense(data),
-    onSuccess: () => {
+    onSuccess: (_response, submitted) => {
+      if (!editingExpense) {
+        posthog?.capture('expense_recorded', { category: submitted.category });
+      }
       queryClient.invalidateQueries({ queryKey: ['expenses'] });
       queryClient.invalidateQueries({ queryKey: ['expenseSummary'] });
       setFormVisible(false);
       setEditingExpense(null);
     },
-    onError: (error: any) => {
+    onError: (error: any, submitted) => {
       if (isOfflineQueued(error)) {
+        if (!editingExpense) {
+          posthog?.capture('expense_recorded', { category: submitted.category, saved_offline: true });
+        }
         setFormVisible(false);
         setEditingExpense(null);
         toast({ type: 'info', message: 'Expense saved offline. Will sync when connected.' });
@@ -116,6 +124,7 @@ export const ExpensesScreen: React.FC = () => {
   });
 
   const deleteMutation = useMutation({
+    networkMode: 'always',
     mutationFn: deleteExpense,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['expenses'] });
@@ -256,7 +265,7 @@ export const ExpensesScreen: React.FC = () => {
           />
         )}
         contentContainerStyle={{ paddingHorizontal: Spacing.lg, paddingBottom: tabBarHeight + Spacing.lg }}
-        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} />}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} />}
         ListEmptyComponent={
           isSearching ? (
             <View style={styles.emptySearch}>

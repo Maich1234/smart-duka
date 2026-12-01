@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accountDraftStorage } from './accountDraftStorage';
 import type { CreateSaleData } from '@/services/sales';
 
 /**
@@ -15,7 +15,9 @@ import type { CreateSaleData } from '@/services/sales';
  * changed, or (being a separate persisted store) simply not loaded yet.
  */
 export interface PendingMpesaPayment {
+  /** Empty until the server returns an ID for the saved request key. */
   transactionId: string;
+  requestKey?: string;
   shopId: string;
   phoneNumber: string;
   amount: number;
@@ -25,20 +27,26 @@ export interface PendingMpesaPayment {
 
 interface PendingMpesaState {
   payment: PendingMpesaPayment | null;
-  set: (payment: PendingMpesaPayment) => void;
-  clear: () => void;
+  set: (payment: PendingMpesaPayment) => Promise<void>;
+  clear: (transactionId?: string) => void;
 }
 
 export const usePendingMpesaStore = create<PendingMpesaState>()(
   persist(
     (set) => ({
       payment: null,
-      set: (payment) => set({ payment }),
-      clear: () => set({ payment: null }),
+      set: async (payment) => {
+        // Zustand persist forwards the account storage write promise.
+        await set({ payment });
+      },
+      clear: (transactionId) => set((state) =>
+        !transactionId || state.payment?.transactionId === transactionId ? { payment: null } : state,
+      ),
     }),
     {
       name: 'pending-mpesa-storage',
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: createJSONStorage(() => accountDraftStorage),
+      skipHydration: true,
     },
   ),
 );

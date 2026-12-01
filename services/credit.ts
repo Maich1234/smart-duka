@@ -44,7 +44,7 @@ export interface UntrackedCreditSale {
   invoiceNumber?: string;
   totalAmount: number;
   createdAt: string;
-  staffName: string;
+  staffName?: string;
   itemSummary: string;
   itemCount: number;
 }

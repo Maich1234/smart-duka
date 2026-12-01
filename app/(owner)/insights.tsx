@@ -1,6 +1,7 @@
+import { LoadingState } from '@/components/ui/LoadingState';
 import { PriceAlertCard } from '@/components/inventory/PriceAlerts';
 import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, RefreshControl, ActivityIndicator, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, RefreshControl, ScrollView } from 'react-native';
 import { router } from 'expo-router';
 import { useTabBarHeight } from '@/hooks/useTabBarHeight';
 import { StatusBar } from 'expo-status-bar';
@@ -76,21 +77,17 @@ export default function OwnerInsights() {
         showsVerticalScrollIndicator={false}
         refreshControl={
           hasAiInsights ? (
-            <RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} />
+            <RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} />
           ) : undefined
         }
       >
         <PriceAlertCard />
         {isSubscriptionLoading ? (
-          <View style={s.loading}>
-            <ActivityIndicator color={Colors.primary} />
-          </View>
+          <LoadingState fullscreen={false} />
         ) : !hasAiInsights ? (
           aiAccessState === 'disabled' ? <AiDisabledCard /> : <UpsellCard />
         ) : isLoading && !cached ? (
-          <View style={s.loading}>
-            <ActivityIndicator color={Colors.primary} />
-          </View>
+          <LoadingState fullscreen={false} />
         ) : insight && snapshot ? (
           <>
             <HealthScoreCard health={snapshot.health} />

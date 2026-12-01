@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ListSkeleton } from '@/components/ui/ListSkeleton';
 import { useAlert } from '@/context/AlertContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -9,6 +11,7 @@ import { ProductForm, type ProductFormData } from '@/components/inventory/Produc
 import { buildProductPayload, EMPTY_PRODUCT_FORM } from './productPayload';
 import { useAuthStore, type AuthState } from '@/store/authStore';
 import { isOfflineQueued, mutationErrorMessage } from '@/utils/errors';
+import { posthog } from '@/services/posthog';
 
 // Stable reference so ProductForm's categoryOptions memo isn't invalidated by
 // a fresh `[]` on every render while the categories query is still loading.
@@ -25,16 +28,76 @@ const EMPTY_CATEGORIES: string[] = [];
  * screen the owner was on is correct.
  */
 export function NewProductScreen() {
-  const queryClient = useQueryClient();
   // Set when reached from the scanner's unknown-barcode panel — prefills the
   // code so the cashier/owner never has to type what was just scanned.
-  const { barcode: scannedBarcode, returnTo } = useLocalSearchParams<{ barcode?: string; returnTo?: string }>();
-  const [form, setForm] = useState<ProductFormData>({ ...EMPTY_PRODUCT_FORM, barcode: scannedBarcode ?? '' });
+  const { barcode: scannedBarcode, returnTo, productName } = useLocalSearchParams<{
+    barcode?: string;
+    returnTo?: string;
+    productName?: string;
+  }>();
+  const user = useAuthStore((s: AuthState) => s.user);
+  const draftKey = user
+    ? JSON.stringify(['product-draft-v1', user.shop._id, user._id, scannedBarcode ?? ''])
+    : undefined;
+
+  return <NewProductForm key={draftKey} draftKey={draftKey} scannedBarcode={scannedBarcode} returnTo={returnTo} productName={productName} isOwner={user?.role === 'owner'} />;
+}
+
+function NewProductForm({ draftKey, scannedBarcode, returnTo, productName, isOwner }: {
+  draftKey?: string;
+  scannedBarcode?: string;
+  returnTo?: string;
+  productName?: string;
+  isOwner: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const blankForm = useMemo(
+    () => ({ ...EMPTY_PRODUCT_FORM, barcode: scannedBarcode ?? '', name: productName?.trim() ?? '' }),
+    [productName, scannedBarcode],
+  );
+  const [form, setForm] = useState<ProductFormData>(blankForm);
+  const [draftReady, setDraftReady] = useState(!draftKey);
+  const writes = useRef(Promise.resolve());
   const { toast } = useAlert();
-  const isOwner = useAuthStore((s: AuthState) => s.user?.role) === 'owner';
-  // Reused on cancel and after a save so a lingering instance (this screen
-  // can outlive a tab switch) never resurfaces the previous attempt's values.
-  const resetForm = () => setForm({ ...EMPTY_PRODUCT_FORM, barcode: scannedBarcode ?? '' });
+
+  useEffect(() => {
+    if (!draftKey) return;
+    let active = true;
+    void AsyncStorage.getItem(draftKey).then((value) => {
+      if (!active || !value) return;
+      setForm({ ...blankForm, ...JSON.parse(value) });
+    }).catch(() => {}).finally(() => {
+      if (active) setDraftReady(true);
+    });
+    return () => { active = false; };
+  }, [blankForm, draftKey]);
+
+  const saveDraft = (next: ProductFormData | null) => {
+    if (!draftKey) return writes.current;
+    writes.current = writes.current.catch(() => {}).then(() =>
+      next ? AsyncStorage.setItem(draftKey, JSON.stringify(next)) : AsyncStorage.removeItem(draftKey),
+    );
+    return writes.current;
+  };
+
+  const changeForm = (next: ProductFormData) => {
+    setForm(next);
+    void saveDraft(next).catch(() => {});
+  };
+
+  const keepDraft = () => {
+    void saveDraft(form).then(() => router.back()).catch(() => {
+      toast({ type: 'error', message: 'Could not save the draft. Your changes are still open.' });
+    });
+  };
+
+  const resetForm = async () => {
+    await saveDraft(null);
+    setForm(blankForm);
+  };
+  const clearAfterSave = () => resetForm().catch(() => {
+    toast({ type: 'error', message: 'Product was saved. The draft could not be cleared.' });
+  });
   const leaveAfterSave = () =>
     returnTo === 'back' ? router.back() : router.replace(isOwner ? '/(owner)/inventory' : '/(staff)/inventory');
   // Commission and variants stay owner-only. Cost price is different on a
@@ -55,8 +118,13 @@ export function NewProductScreen() {
   const categories = categoriesData?.data ?? EMPTY_CATEGORIES;
 
   const createMutation = useMutation({
+    networkMode: 'always',
     mutationFn: createProduct,
-    onSuccess: (data) => {
+    onSuccess: async (data, submitted) => {
+      posthog?.capture('product_created', {
+        product_type: submitted.productType,
+        tracks_inventory: submitted.trackInventory,
+      });
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['priceHealth'] });
       queryClient.invalidateQueries({ queryKey: ['aiInsight'] });
@@ -64,12 +132,17 @@ export function NewProductScreen() {
       // next time someone opens this picker, not just after a manual refresh.
       queryClient.invalidateQueries({ queryKey: ['productCategories'] });
       toast({ type: 'success', message: `${data.data.name} added to your inventory` });
-      resetForm();
+      await clearAfterSave();
       leaveAfterSave();
     },
-    onError: (error: any) => {
+    onError: async (error: any, submitted) => {
       if (isOfflineQueued(error)) {
-        resetForm();
+        posthog?.capture('product_created', {
+          product_type: submitted.productType,
+          tracks_inventory: submitted.trackInventory,
+          saved_offline: true,
+        });
+        await clearAfterSave();
         leaveAfterSave();
         toast({ type: 'info', message: 'Product saved offline. Will sync when connected.' });
         return;
@@ -86,11 +159,17 @@ export function NewProductScreen() {
   // strip, and ProductForm pads its scroll content past it instead.
   return (
     <Screen scroll={false} padded={false} edges={['top', 'left', 'right']}>
-      <ProductForm
+      {draftReady ? <ProductForm
         form={form}
-        setForm={setForm}
+        setForm={changeForm}
+        initialForm={blankForm}
+        onKeepDraft={draftKey ? keepDraft : undefined}
         onSave={handleSave}
-        onCancel={() => { resetForm(); router.back(); }}
+        onCancel={() => {
+          void resetForm().then(() => router.back()).catch(() => {
+            toast({ type: 'error', message: 'Could not discard the draft. Your changes are still open.' });
+          });
+        }}
         isEditing={false}
         loading={createMutation.isPending}
         availableProducts={availableProducts}
@@ -99,7 +178,7 @@ export function NewProductScreen() {
         canManageMargins={marginAccess.canManageMargins}
         canSetCostPrice={marginAccess.canSetCostPrice}
         barcodePrefilled={!!scannedBarcode}
-      />
+      /> : <ListSkeleton rows={3} label="Loading product draft" />}
     </Screen>
   );
 }

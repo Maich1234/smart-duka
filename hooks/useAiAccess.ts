@@ -22,7 +22,8 @@ export function useAiAccess() {
   // Don't lock on a plan that hasn't loaded yet — only treat it as "not in
   // plan" once we actually have the plan doc and it omits the feature.
   const inPlan = plan ? (plan.features?.includes('ai_insights') ?? false) : true;
-  const aiEnabled = shopConfigData?.data?.aiEnabled ?? true;
+  const shop = shopConfigData?.data;
+  const aiEnabled = shop?.aiEnabled === true && shop.aiConsentVersion === 1;
 
   const state: AiAccessState = !isSubscribed
     ? 'no_subscription'

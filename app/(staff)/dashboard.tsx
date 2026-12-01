@@ -175,7 +175,7 @@ export default function StaffDashboard() {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: tabBarHeight + Spacing.lg }}
           refreshControl={
-            <RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} colors={[Colors.primary]} progressViewOffset={insets.top} />
+            <RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} colors={[Colors.primary]} progressViewOffset={insets.top} />
           }
         >
           <DashboardHeader

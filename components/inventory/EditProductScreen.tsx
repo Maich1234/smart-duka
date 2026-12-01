@@ -9,6 +9,7 @@ import { Screen } from '@/components/ui/Screen';
 import { ProductForm, type ProductFormData } from '@/components/inventory/ProductForm';
 import { buildProductPayload } from './productPayload';
 import { useAuthStore, type AuthState } from '@/store/authStore';
+import { posthog } from '@/services/posthog';
 
 // Stable reference so ProductForm's categoryOptions memo isn't invalidated by
 // a fresh `[]` on every render while the categories query is still loading.
@@ -106,7 +107,11 @@ function EditProductForm({ id, product }: { id: string; product: Product }) {
 
   const updateMutation = useMutation({
     mutationFn: (data: UpdateProductData) => updateProduct(id, data),
-    onSuccess: (data) => {
+    onSuccess: (data, submitted) => {
+      posthog?.capture('product_updated', {
+        product_type: submitted.productType,
+        tracks_inventory: submitted.trackInventory,
+      });
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['priceHealth'] });
       queryClient.invalidateQueries({ queryKey: ['aiInsight'] });

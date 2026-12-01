@@ -144,6 +144,7 @@ export function SuppliersScreen() {
   };
 
   const saveMutation = useMutation({
+    networkMode: 'always',
     mutationFn: () => {
       const payload = {
         name: form.name.trim(),
@@ -173,6 +174,7 @@ export function SuppliersScreen() {
   });
 
   const deleteMutation = useMutation({
+    networkMode: 'always',
     mutationFn: (id: string) => deleteSupplier(id),
     onSuccess: (res) => {
       setSelectedId(null);
@@ -310,7 +312,7 @@ export function SuppliersScreen() {
         refreshControl={
           <RefreshControl
             refreshing={isRefetching}
-            onRefresh={refetch}
+            onRefresh={() => { void refetch(); }}
             tintColor={Colors.primary}
             colors={[Colors.primary]}
           />

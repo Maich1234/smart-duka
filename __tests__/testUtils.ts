@@ -1,3 +1,4 @@
+import { saveShopDeadline } from '@/utils/subscriptionDeadline';
 import { getDb, initOfflineDb } from '@/utils/offlineDb';
 import { getPendingCount, getFailedCount } from '@/utils/offlineQueue';
 import { useAuthStore } from '@/store/authStore';
@@ -14,6 +15,7 @@ export function resetOfflineDb(): void {
   db.execSync('DELETE FROM offline_queue');
   db.execSync('DELETE FROM local_sales');
   db.execSync('DELETE FROM product_cache');
+  db.execSync('DELETE FROM shop_subscription_deadline');
 
   // offlineQueue.ts caches pending/failed counts per signed-in user id and
   // only recomputes when that id changes (a deliberate perf choice — see its
@@ -52,6 +54,7 @@ export function resetAllTestState(): void {
   resetOfflineDb();
   __resetNetInfo();
   signIn();
+  saveShopDeadline(SHOP_ID, new Date(Date.now() + 3600000).toISOString());
 }
 
 export function seedProduct(shopId: string, product: Record<string, unknown> & { _id: string; name: string }): void {

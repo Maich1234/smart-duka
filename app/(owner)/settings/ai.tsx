@@ -4,7 +4,7 @@ import Animated, { FadeInUp } from 'react-native-reanimated';
 import { useTabBarHeight } from '@/hooks/useTabBarHeight';
 import { useAiAccess } from '@/hooks/useAiAccess';
 import { useShopConfigToggle } from '@/hooks/useShopConfigToggle';
-import { DukanaAiSection } from '@/components/profile/DukanaAiSection';
+import { DuQanaAiSection } from '@/components/profile/DuQanaAiSection';
 import { Colors } from '@/constants/Colors';
 import { Spacing } from '@/constants/Spacing';
 
@@ -21,7 +21,7 @@ export default function AiSettingsScreen() {
     <View style={styles.flex}>
       <ScrollView contentContainerStyle={{ paddingBottom: tabBarHeight + Spacing.xl, paddingTop: Spacing.lg }}>
         <Animated.View entering={FadeInUp.duration(320)} style={styles.wrap}>
-          <DukanaAiSection
+          <DuQanaAiSection
             state={aiAccessState}
             aiEnabled={aiEnabled}
             toggling={toggling}

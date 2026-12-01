@@ -1,3 +1,4 @@
+import { Shimmer } from '@/components/ui/Shimmer';
 import React, { useState, useMemo } from 'react';
 import { AnimatedPressable } from '@/components/ui/AnimatedPressable';
 import {
@@ -5,7 +6,6 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  ActivityIndicator,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeInDown, FadeIn } from 'react-native-reanimated';
@@ -415,7 +415,7 @@ export default function OwnerSales() {
         <View style={styles.sectionTitleRow}>
           <Text style={styles.sectionTitle}>Sales History</Text>
           {isFetching && !isLoading && !isFetchingNextPage && (
-            <ActivityIndicator size="small" color={Colors.textTertiary} style={styles.sectionLoading} />
+            <Shimmer height={10} style={{ width: 28 }} />
           )}
         </View>
         <AnimatedPressable
@@ -811,9 +811,6 @@ const styles = StyleSheet.create({
     fontSize: Typography.size.body,
     fontFamily: Typography.fontFamilySemiBold,
     color: Colors.textPrimary,
-  },
-  sectionLoading: {
-    marginLeft: 2,
   },
   sortLatestBtn: {
     flexDirection: 'row',

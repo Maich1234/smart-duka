@@ -18,6 +18,8 @@ import { Typography } from '@/constants/Typography';
 import { Spacing } from '@/constants/Spacing';
 import { ContextualSearchBar } from '@/components/ui/ContextualSearchBar';
 import { useSearch } from '@/hooks/useSearch';
+import { ErrorState } from '@/components/ui/ErrorState';
+import { ListSkeleton } from '@/components/ui/ListSkeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { getMpesaTransactions, type MpesaTransaction, type MpesaTransactionStatus } from '@/services/mpesa';
 import { formatCurrency, formatDateTime, formatKenyanPhone } from '@/utils/formatters';
@@ -55,7 +57,9 @@ export default function PaymentsScreen() {
 
   const {
     data,
-    isLoading,
+    isPending,
+    isError,
+    isPlaceholderData,
     isRefetching,
     fetchNextPage,
     hasNextPage,
@@ -80,20 +84,32 @@ export default function PaymentsScreen() {
   const allTransactions = data?.pages.flatMap((p) => p.data) ?? [];
   const stats = data?.pages[0]?.stats;
 
+  if (!data && isPending) {
+    return <ListSkeleton heroHeight={160} showSearch label="Loading M-Pesa transactions" />;
+  }
+  if (!data && isError) {
+    return <ErrorState title="Could not load M-Pesa transactions" subtitle="Check your connection and try again." onRetry={() => { void refetch(); }} />;
+  }
+
   return (
     <View style={styles.container}>
       <FlashList
         data={allTransactions}
         keyExtractor={(item) => item._id}
         showsVerticalScrollIndicator={false}
-        onEndReached={() => hasNextPage && fetchNextPage()}
+        onEndReached={() => !isPlaceholderData && hasNextPage && fetchNextPage()}
         onEndReachedThreshold={0.3}
         contentContainerStyle={{ paddingBottom: tabBarHeight + Spacing.xl }}
         refreshControl={
-          <RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} />
+          <RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} />
         }
         ListHeaderComponent={
           <View>
+            {(isError || isPlaceholderData) && (
+              <Text accessibilityLiveRegion="polite" style={styles.refreshNotice}>
+                {isError ? 'Could not refresh. Showing the last loaded transactions.' : 'Updating transactions…'}
+              </Text>
+            )}
             {/* Hero stats */}
             <Animated.View entering={FadeInDown.duration(400)} style={styles.heroWrap}>
               <LinearGradient
@@ -134,6 +150,7 @@ export default function PaymentsScreen() {
                 onSelectRecent={selectRecent}
                 onClearRecent={clearRecent}
                 placeholder="Search by phone or reference…"
+                maxLength={100}
                 style={styles.searchBar}
               />
               <FlatList
@@ -145,7 +162,9 @@ export default function PaymentsScreen() {
                 renderItem={({ item }) => (
                   <AnimatedPressable
                     style={[styles.filterChip, statusFilter === item.value && styles.filterChipActive]}
-                    onPress={() => setStatusFilter(item.value as any)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: statusFilter === item.value }}
+                    onPress={() => setStatusFilter(item.value)}
                   >
                     <Text style={[styles.filterChipText, statusFilter === item.value && styles.filterChipTextActive]}>
                       {item.label}
@@ -167,12 +186,10 @@ export default function PaymentsScreen() {
           </Animated.View>
         )}
         ListEmptyComponent={
-          !isLoading ? (
-            <EmptyState
-              title="No M-Pesa transactions yet"
-              subtitle="M-Pesa payments made at checkout will appear here"
-            />
-          ) : null
+          !isPlaceholderData ? <EmptyState
+            title={searchQuery || statusFilter !== 'all' ? 'No matching transactions' : 'No M-Pesa transactions yet'}
+            subtitle={searchQuery || statusFilter !== 'all' ? 'Try another search or status.' : 'M-Pesa payments made at checkout will appear here.'}
+          /> : null
         }
       />
 
@@ -348,6 +365,7 @@ const styles = StyleSheet.create({
   },
   // Filters
   filtersWrap: { paddingHorizontal: Spacing.lg, marginBottom: 4 },
+  refreshNotice: { color: Colors.textSecondary, marginHorizontal: Spacing.lg, marginTop: Spacing.sm },
   searchBar: { marginBottom: 4 },
   statusFilters: { gap: 8, paddingVertical: 8 },
   filterChip: {

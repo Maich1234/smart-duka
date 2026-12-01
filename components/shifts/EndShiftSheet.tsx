@@ -18,6 +18,7 @@ import { Colors } from '@/constants/Colors';
 import { Typography } from '@/constants/Typography';
 import { Spacing } from '@/constants/Spacing';
 import { BorderRadius } from '@/constants/BorderRadius';
+import { posthog } from '@/services/posthog';
 
 interface EndShiftSheetProps {
   visible: boolean;
@@ -96,6 +97,7 @@ export const EndShiftSheet: React.FC<EndShiftSheetProps> = ({
       const discrepancy = res.data.summary?.cashDiscrepancy ?? 0;
       if (discrepancy === 0 || discrepancy === null) haptics.success();
       else haptics.warning();
+      posthog?.capture('shift_ended');
       setClosedShift(res.data);
       invalidateShift();
       onEnded?.();
@@ -105,6 +107,7 @@ export const EndShiftSheet: React.FC<EndShiftSheetProps> = ({
       // them on a till they have already counted and handed over.
       if (isOfflineQueued(error) && userId) {
         markClosePending(userId);
+        posthog?.capture('shift_ended', { saved_offline: true });
         haptics.success();
         setClosedOffline(true);
         invalidateShift();

@@ -12,7 +12,7 @@ export const BRAND = {
 } as const;
 
 /** The "DuQana" wordmark on its own. */
-export function DukanaWordmark({
+export function DuQanaWordmark({
   color = BRAND.gold,
   width,
   height,

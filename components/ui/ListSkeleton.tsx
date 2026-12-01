@@ -9,6 +9,8 @@ interface ListSkeletonProps {
   rows?: number;
   heroHeight?: number;
   showSearch?: boolean;
+  label?: string;
+  compact?: boolean;
 }
 
 function SkeletonRow({ isLast }: { isLast: boolean }) {
@@ -27,9 +29,15 @@ function SkeletonRow({ isLast }: { isLast: boolean }) {
   );
 }
 
-export function ListSkeleton({ rows = 6, heroHeight = 0, showSearch = false }: ListSkeletonProps) {
+export function ListSkeleton({ rows = 6, heroHeight = 0, showSearch = false, label = 'Loading list', compact = false }: ListSkeletonProps) {
   return (
-    <View style={sk.container}>
+    <View
+      style={compact ? undefined : sk.container}
+      accessible
+      accessibilityLabel={label}
+      accessibilityState={{ busy: true }}
+      accessibilityLiveRegion="polite"
+    >
       {/* hero card if present */}
       {heroHeight > 0 && (
         <Shimmer
@@ -52,11 +60,13 @@ export function ListSkeleton({ rows = 6, heroHeight = 0, showSearch = false }: L
       </View>
 
       {/* faded second list card hint */}
-      <View style={[sk.listCard, { opacity: 0.45 }]}>
-        {Array.from({ length: 2 }).map((_, i) => (
-          <SkeletonRow key={i} isLast={i === 1} />
-        ))}
-      </View>
+      {!compact && (
+        <View style={[sk.listCard, { opacity: 0.45 }]}>
+          {Array.from({ length: 2 }).map((_, i) => (
+            <SkeletonRow key={i} isLast={i === 1} />
+          ))}
+        </View>
+      )}
     </View>
   );
 }

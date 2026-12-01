@@ -1,13 +1,13 @@
-import React, { useEffect, useCallback, useRef } from 'react';
-import { Stack, router } from 'expo-router';
+import React, { useEffect, useCallback, useRef, useState } from 'react';
+import { Stack, router, useSegments } from 'expo-router';
 import { AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { PressablesConfig } from 'pressto';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import Constants from 'expo-constants';
+import { PostHogProvider } from 'posthog-react-native';
 // Subpath imports so Metro bundles only these three weights, not all 18 Inter fonts.
 import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
 import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
@@ -19,46 +19,27 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { AlertProvider, useAlert } from '@/context/AlertContext';
+import { ProductAnalytics } from '@/components/ProductAnalytics';
 import { OfflineIndicator } from '@/components/ui/OfflineIndicator';
 import { useAuthStore, type AuthState } from '@/store/authStore';
+import { getProfile } from '@/services/auth';
 import { onForegroundMessage, onNotificationOpened, onTokenRefresh } from '@/services/notifications';
-import { initOfflineDb } from '@/utils/offlineDb';
+import { initOfflineDb, isOfflineDbAvailable } from '@/utils/offlineDb';
+import { PRODUCT_CACHE_STALE_MS, syncProductCache } from '@/utils/productCache';
 import { setupOfflineListener } from '@/utils/offlineManager';
-import { enqueueOperation, processQueue } from '@/utils/offlineQueue';
+import { processQueue } from '@/utils/offlineQueue';
 import { onLocalSaleSynced } from '@/utils/localSales';
-import { randomUUID } from '@/utils/uuid';
 import { getDeviceId } from '@/utils/deviceId';
 import { getProducts } from '@/services/products';
 import { getShopConfig } from '@/services/shop';
 import { getPaymentStatus } from '@/services/paymentConfig';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
-import { Motion } from '@/constants/Motion';
-import { openWebPage } from '@/utils/openWebPage';
+import { posthog, posthogLog } from '@/services/posthog';
 
 // Initialise SQLite queue DB synchronously before any React render
 initOfflineDb();
 // Wire up NetInfo → React Query online state + queue flush on reconnect
 setupOfflineListener();
-
-/** One-time migration of any requests queued by the old AsyncStorage method. */
-async function migrateAsyncStorageQueue() {
-  try {
-    const raw = await AsyncStorage.getItem('offline_mutations');
-    if (!raw) return;
-    const items: { method?: string; url?: string; data?: Record<string, unknown> }[] =
-      JSON.parse(raw);
-    for (const item of items) {
-      enqueueOperation(
-        { method: item.method ?? 'POST', url: item.url ?? '', body: item.data ?? null },
-        `migrate:${randomUUID()}`
-      );
-    }
-    await AsyncStorage.removeItem('offline_mutations');
-  } catch {
-    // Malformed data — just clear it
-    await AsyncStorage.removeItem('offline_mutations').catch(() => {});
-  }
-}
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 SplashScreen.setOptions({ duration: 300, fade: true });
@@ -150,8 +131,21 @@ function CriticalDataPrefetch() {
       queryKey: ['products', 'paged', ''],
       queryFn: ({ pageParam }) => getProducts({ search: '', page: pageParam, limit: 10 }),
       initialPageParam: 1,
+      getNextPageParam: () => undefined,
       staleTime: 1000 * 60 * 2,
     });
+    const shopId = user.shop?._id;
+    if (shopId && isOfflineDbAvailable()) {
+      void queryClient.prefetchQuery({
+        queryKey: ['productCacheSync', shopId],
+        queryFn: async () => {
+          const count = await syncProductCache(shopId);
+          await queryClient.invalidateQueries({ queryKey: ['productCache', shopId] });
+          return count;
+        },
+        staleTime: PRODUCT_CACHE_STALE_MS,
+      });
+    }
     // Shop config: receipt header, logo, motto, thank-you note.
     queryClient.prefetchQuery({
       queryKey: ['shopConfig'],
@@ -169,13 +163,13 @@ function CriticalDataPrefetch() {
   useEffect(() => {
     // Prefetch on mount if already online.
     NetInfo.fetch().then(state => {
-      if (state.isConnected) prefetch();
+      if (state.isConnected && state.isInternetReachable !== false) prefetch();
     });
 
     // Re-prefetch whenever connectivity is restored (covers the case where the
     // app was launched offline and the user later connects).
     const unsubscribe = NetInfo.addEventListener(state => {
-      if (state.isConnected) prefetch();
+      if (state.isConnected && state.isInternetReachable !== false) prefetch();
     });
     return unsubscribe;
   }, [prefetch]);
@@ -201,14 +195,13 @@ function SessionExpiredHandler() {
 
   useEffect(() => {
     if (!sessionExpiredReason) return;
-    // Reset flag first so a double-fire can't trigger twice
-    clearSessionExpired();
+
 
     const revokedElsewhere = sessionExpiredReason === 'revoked_elsewhere';
     toast({
       type: 'warning',
       message: revokedElsewhere
-        ? 'Your account was signed in on another device. Any pending offline transactions have been synchronized. Please sign in again if this wasn’t you.'
+        ? 'Your account was signed in on another device. Pending changes stay on this device until they can sync. Sign in again to continue.'
         : 'Your session has expired. Please sign in again.',
       duration: revokedElsewhere ? 5000 : 3000,
     });
@@ -222,7 +215,10 @@ function SessionExpiredHandler() {
       }
       // Give the toast a moment to render before navigating away.
       await new Promise((resolve) => setTimeout(resolve, 1200));
-      if (!cancelled) storeLogout();
+      if (!cancelled) {
+        clearSessionExpired();
+        storeLogout();
+      }
     })();
 
     return () => {
@@ -278,86 +274,70 @@ function AppResumeHandler() {
   return null;
 }
 
-// Free-form pushes (admin campaigns, and any type without a specific screen
-// of its own — daily_sales_anomaly, subscription_reminder, etc.) land on the
-// role-appropriate Notifications inbox rather than a hardcoded owner screen.
-const notificationsRouteForRole = () =>
-  useAuthStore.getState().user?.role === 'staff' ? ('/(staff)/notifications' as const) : ('/(owner)/notifications' as const);
+function PostHogRoot({ children }: { children: React.ReactNode }) {
+  if (!posthog) return <>{children}</>;
+  return <PostHogProvider client={posthog}>{children}</PostHogProvider>;
+}
 
-// Every push type's in-app destination — shared by the foreground alert's
-// "View" button and by taps on system notifications (background/quit).
-const routeForNotification = (data?: Record<string, string>) => {
-  switch (data?.type) {
-    case 'shift_closed':
-      return data.shiftId
-        ? (`/(owner)/shifts/${data.shiftId}` as const)
-        : ('/(owner)/shifts' as const);
-    case 'daily_summary':
-      return {
-        pathname: '/(owner)/summary',
-        params: data.date ? { date: data.date } : {},
-      } as const;
-    case 'depletion_alert':
-      return '/(owner)/inventory' as const;
-    // The approve/decline controls live on the staff member's profile, so a
-    // closure request has to land there rather than on the inbox.
-    case 'staff_deletion_request':
-      return data.staffId
-        ? (`/(owner)/staff/${data.staffId}` as const)
-        : ('/(owner)/staff' as const);
-    default:
-      return notificationsRouteForRole();
-  }
-};
-
-// Handles FCM foreground messages using the custom alert system.
-// Must live inside AlertProvider so useAlert is available.
 function NotificationListener() {
   const { alert } = useAlert();
+  const queryClient = useQueryClient();
+  const isLoading = useAuthStore((state) => state.isLoading);
+
+  const user = useAuthStore((state) => state.user);
+  const [group] = useSegments();
+  const [pendingRecipient, setPendingRecipient] = useState<string>();
+
+  const queueInbox = useCallback((data?: Record<string, string>) => {
+    if (data?.recipientId && data.type !== 'force_logout') {
+      setPendingRecipient(data.recipientId);
+    }
+  }, []);
+
+  useEffect(() => onNotificationOpened(queueInbox), [queueInbox]);
 
   useEffect(() => {
-    const unsubscribe = onForegroundMessage(({ notification, data }) => {
+    if (!pendingRecipient || isLoading || !user) return;
+    const roleGroup = user.role === 'staff' ? '(staff)' : '(owner)';
+    if (group !== roleGroup) return;
+
+    // Splash has handed off to the authenticated navigator. A push before
+    // that point can be replaced by the startup redirect to the dashboard.
+    setPendingRecipient(undefined);
+    if (pendingRecipient !== user._id) return;
+    void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    router.navigate(user.role === 'staff' ? '/(staff)/notifications' : '/(owner)/notifications');
+  }, [group, isLoading, pendingRecipient, queryClient, user]);
+
+  useEffect(() => {
+    if (isLoading) return;
+    const isRecipient = (data?: Record<string, string>) => {
+      const user = useAuthStore.getState().user;
+      return !!user && data?.recipientId === user._id;
+    };
+    const unsubscribeForeground = onForegroundMessage(({ data }) => {
+      if (!isRecipient(data)) return;
       if (data?.type === 'force_logout') {
-        // Broadcast to every FCM token on the account (not device-scoped),
-        // so this can include the new, legitimate device's token too — only
-        // act if the revoked deviceId is actually this device's own.
-        getDeviceId().then((ownId) => {
-          if (data.deviceId === ownId) {
-            useAuthStore.getState().setSessionExpired('revoked_elsewhere');
+        const generation = useAuthStore.getState().sessionGeneration;
+        void getDeviceId().then((ownId) => {
+          if (data.deviceId === ownId && isRecipient(data) && useAuthStore.getState().sessionGeneration === generation) {
+            void getProfile().catch(() => {});
           }
-        });
+        }).catch(() => {});
         return;
       }
-      if (!notification?.title) return;
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
       alert({
         type: 'info',
-        title: notification.title ?? '',
-        message: notification.body ?? undefined,
+        title: 'New notification',
         buttons: [
           { label: 'Dismiss', variant: 'ghost' },
-          {
-            label: 'View',
-            variant: 'primary',
-            onPress: () => {
-              if (data?.actionUrl) openWebPage(data.actionUrl);
-              else router.push(routeForNotification(data) as never);
-            },
-          },
+          { label: 'Open inbox', onPress: () => queueInbox(data) },
         ],
       });
     });
-    return unsubscribe;
-  }, [alert]);
-
-  // Taps on system notifications (app backgrounded or quit) deep-link
-  // straight to the report the push was about.
-  useEffect(() => {
-    const unsubscribe = onNotificationOpened((data) => {
-      if (data?.actionUrl) openWebPage(data.actionUrl);
-      else router.push(routeForNotification(data) as never);
-    });
-    return unsubscribe;
-  }, []);
+    return unsubscribeForeground;
+  }, [alert, isLoading, queryClient, queueInbox]);
 
   return null;
 }
@@ -383,8 +363,12 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    migrateAsyncStorageQueue();
-  }, []);
+    if (fontsLoaded || fontError) {
+      posthogLog.info('application interface ready', {
+        font_load_status: fontError ? 'fallback' : 'loaded',
+      });
+    }
+  }, [fontsLoaded, fontError]);
 
   if (!fontsLoaded && !fontError) return null;
 
@@ -407,40 +391,35 @@ export default function RootLayout() {
         },
       }}
     >
-      <GestureHandlerRootView style={{ flex: 1 }}>
-        <PressablesConfig
-          animationType="spring"
-          animationConfig={Motion.spring.press}
-          config={{ minScale: Motion.press.scale, activeOpacity: 0.7 }}
-          defaultProps={{ rippleColor: 'transparent' }}
-        >
-        <KeyboardProvider>
-          <SafeAreaProvider>
-            <AlertProvider>
-              <AuthProvider>
-                <ErrorBoundary>
-                  <Stack screenOptions={{ headerShown: false }}>
-                    <Stack.Screen name="index" options={{ animation: 'none', contentStyle: { backgroundColor: '#004B39' } }} />
-                    <Stack.Screen name="splash" options={{ animation: 'none' }} />
-                    <Stack.Screen name="(onboarding)" options={{ animation: 'fade' }} />
-                    <Stack.Screen name="(auth)" />
-                    <Stack.Screen name="(owner)" />
-                    <Stack.Screen name="(staff)" />
-                    <Stack.Screen name="(public)" />
-                    <Stack.Screen name="help" />
-                  </Stack>
-                  <OfflineIndicator />
-                  <CriticalDataPrefetch />
-                  <AppResumeHandler />
-                  <NotificationListener />
-                  <SessionExpiredHandler />
-                </ErrorBoundary>
-              </AuthProvider>
-            </AlertProvider>
-          </SafeAreaProvider>
-        </KeyboardProvider>
-        </PressablesConfig>
-      </GestureHandlerRootView>
+      <PostHogRoot>
+        <GestureHandlerRootView style={{ flex: 1 }}>
+          <KeyboardProvider>
+            <SafeAreaProvider>
+              <AlertProvider>
+                <AuthProvider>
+                  <ErrorBoundary>
+                    <Stack screenOptions={{ headerShown: false }}>
+                      <Stack.Screen name="index" options={{ animation: 'none', contentStyle: { backgroundColor: '#004B39' } }} />
+                      <Stack.Screen name="splash" options={{ animation: 'none' }} />
+                      <Stack.Screen name="(onboarding)" options={{ animation: 'fade' }} />
+                      <Stack.Screen name="(auth)" />
+                      <Stack.Screen name="(owner)" />
+                      <Stack.Screen name="(staff)" />
+                      <Stack.Screen name="(public)" />
+                    </Stack>
+                    <ProductAnalytics />
+                    <OfflineIndicator />
+                    <CriticalDataPrefetch />
+                    <AppResumeHandler />
+                    <NotificationListener />
+                    <SessionExpiredHandler />
+                  </ErrorBoundary>
+                </AuthProvider>
+              </AlertProvider>
+            </SafeAreaProvider>
+          </KeyboardProvider>
+        </GestureHandlerRootView>
+      </PostHogRoot>
     </PersistQueryClientProvider>
   );
 }

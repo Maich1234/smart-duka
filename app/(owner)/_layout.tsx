@@ -33,6 +33,7 @@ interface TabConfig {
   activeIcon: keyof typeof Ionicons.glyphMap;
 }
 
+// Keep destinations registered in Tabs.Screen. Expo Router redirects routes with href: null.
 const TAB_CONFIGS: TabConfig[] = [
   { name: 'dashboard', label: 'Home', icon: 'home-outline', activeIcon: 'home' },
   { name: 'inventory', label: 'Stock', icon: 'cube-outline', activeIcon: 'cube' },
@@ -97,19 +98,9 @@ const AnimatedTabIcon: React.FC<AnimatedTabIconProps> = ({ config, isFocused }) 
   );
 };
 
-interface PremiumTabBarProps {
-  state: {
-    routes: { key: string; name: string }[];
-    index: number;
-  };
-  descriptors: Record<string, { options: { title?: string; href?: null } }>;
-  navigation: {
-    emit: (event: { type: string; target: string; canPreventDefault: boolean }) => { defaultPrevented: boolean };
-    navigate: (args: { name: string; merge: boolean }) => void;
-  };
-}
+type PremiumTabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 
-const PremiumTabBar: React.FC<PremiumTabBarProps> = ({ state, descriptors, navigation }) => {
+const PremiumTabBar: React.FC<PremiumTabBarProps> = ({ state, emitter, navigateToTab }) => {
   const insets = useSafeAreaInsets();
   const cart = useCartStore((s) => s.cart);
   const clearCart = useCartStore((s) => s.clearCart);
@@ -193,7 +184,7 @@ const PremiumTabBar: React.FC<PremiumTabBarProps> = ({ state, descriptors, navig
           const isFocused = route.name === activeRoute?.name;
 
           const onPress = () => {
-            const event = navigation.emit({
+            const event = emitter.emit({
               type: 'tabPress',
               target: route.key,
               canPreventDefault: true,
@@ -218,7 +209,7 @@ const PremiumTabBar: React.FC<PremiumTabBarProps> = ({ state, descriptors, navig
                       clearCart();
                       resetSaleFields();
                       haptics.light();
-                      navigation.navigate({ name: route.name, merge: true });
+                      navigateToTab(route.key);
                     },
                   },
                 ],
@@ -227,7 +218,7 @@ const PremiumTabBar: React.FC<PremiumTabBarProps> = ({ state, descriptors, navig
             }
 
             haptics.light();
-            navigation.navigate({ name: route.name, merge: true });
+            navigateToTab(route.key);
           };
 
           return (
@@ -268,7 +259,7 @@ const SUBSCRIPTION_LOADING_TIMEOUT_MS = 3000;
 
 export default function OwnerLayout() {
   const { user, isLoading } = useAuth();
-  const { access, isLoading: subscriptionLoading } = useSubscription();
+  const { access, canTrade, expiresAt, isLoading: subscriptionLoading } = useSubscription();
   const pathname = usePathname();
   const [subscriptionLoadingTimedOut, setSubscriptionLoadingTimedOut] = useState(false);
 
@@ -293,8 +284,8 @@ export default function OwnerLayout() {
   // to reach account/shop settings — none of those are gated server-side
   // (see requirePaidShop), so trapping them behind the redirect too was a
   // real bug, not extra safety.
-  const isLocked = access?.state === 'locked';
-  const isLockExempt = ['subscription', 'profile', 'settings', 'notifications'].some((r) => pathname.includes(r));
+  const isLocked = access?.state === 'locked' || (!!expiresAt && !canTrade);
+  const isLockExempt = ['subscription', 'profile', 'settings', 'notifications', 'pos', 'sales'].some((r) => pathname.includes(r));
 
   // This redirect fires as an effect, not a render-time `<Redirect>` swapped
   // in for `<Tabs>` below. `<Tabs>` (and its Reanimated-driven custom tab
@@ -325,17 +316,13 @@ export default function OwnerLayout() {
 
   return (
     <Tabs
-      tabBar={(props) => <PremiumTabBar {...(props as unknown as PremiumTabBarProps)} />}
+      tabBar={(props) => <PremiumTabBar {...props} />}
       // `history`, not the default `firstRoute`: these screens are reached by
       // `router.push` from wherever the owner happened to be, so back has to
       // mean "the screen I came from" rather than "the home tab".
       backBehavior="history"
       screenOptions={{
         headerShown: true,
-        // Tab screens stay mounted once visited. Without this, all of them keep
-        // live query observers, so the resume-invalidation in app/_layout.tsx
-        // (refetchType 'active') refires every query from every screen the
-        // owner has ever opened — a thundering herd on a 3G connection.
         freezeOnBlur: true,
         // One header for every screen in the app — see components/ui/ScreenHeader.
         // Tab roots are the only screens without a back button; everything else
@@ -381,7 +368,6 @@ export default function OwnerLayout() {
         name="pos"
         options={{
           title: 'New Sale',
-          href: null,
           headerShown: false,
         }}
       />
@@ -391,7 +377,6 @@ export default function OwnerLayout() {
         name="scan"
         options={{
           title: 'Scan Barcode',
-          href: null,
           headerShown: false,
         }}
       />
@@ -410,14 +395,12 @@ export default function OwnerLayout() {
         name="business"
         options={{
           title: 'My Business',
-          href: null,
         }}
       />
       <Tabs.Screen
         name="credit"
         options={{
           title: 'Credit',
-          href: null,
           // The nested Stack at app/(owner)/credit/_layout.tsx draws its own
           // header (CreditOverviewScreen renders <ScreenHeader> itself) — without
           // this the outer Tabs header and the inner ScreenHeader both rendered,
@@ -429,7 +412,6 @@ export default function OwnerLayout() {
         name="customers"
         options={{
           title: 'Customers',
-          href: null,
           // Same reason as "credit" above — the nested Stack's own screens
           // (CustomerListScreen, CustomerAccountScreen) draw their own header.
           headerShown: false,
@@ -439,7 +421,6 @@ export default function OwnerLayout() {
         name="pick-credit-customer"
         options={{
           title: 'Choose Customer',
-          href: null,
           // CustomerPickerScreen draws its own <ScreenHeader> — same reason.
           headerShown: false,
         }}
@@ -448,7 +429,6 @@ export default function OwnerLayout() {
         name="quotations"
         options={{
           title: 'Quotations',
-          href: null,
           // The nested Stack at app/(owner)/quotations/_layout.tsx draws its
           // own header (CreateQuotationScreen renders <ScreenHeader> itself)
           // — same reason as "credit"/"customers" above.
@@ -459,7 +439,6 @@ export default function OwnerLayout() {
         name="reports"
         options={{
           title: 'Reports',
-          href: null,
           headerShown: false,
         }}
       />
@@ -467,7 +446,6 @@ export default function OwnerLayout() {
         name="price-alerts"
         options={{
           title: 'Price review',
-          href: null,
           // PriceAlertsScreen draws its own accessible back button and header.
           headerShown: false,
         }}
@@ -476,7 +454,6 @@ export default function OwnerLayout() {
         name="insights"
         options={{
           title: 'Insights',
-          href: null,
           headerShown: false,
         }}
       />
@@ -484,7 +461,6 @@ export default function OwnerLayout() {
         name="chat"
         options={{
           title: 'Ask DuQana',
-          href: null,
           headerShown: false,
         }}
       />
@@ -492,7 +468,6 @@ export default function OwnerLayout() {
         name="expenses"
         options={{
           title: 'Expenses',
-          href: null,
           // Draws its own ScreenHeader — it carries the Add Expense action.
           headerShown: false,
         }}
@@ -501,7 +476,6 @@ export default function OwnerLayout() {
         name="purchases"
         options={{
           title: 'Purchases',
-          href: null,
           headerShown: false,
         }}
       />
@@ -509,14 +483,12 @@ export default function OwnerLayout() {
         name="payments"
         options={{
           title: 'M-Pesa Transactions',
-          href: null,
         }}
       />
       <Tabs.Screen
         name="shifts"
         options={{
           title: 'Shifts',
-          href: null,
           headerShown: false,
         }}
       />
@@ -524,70 +496,60 @@ export default function OwnerLayout() {
         name="summary"
         options={{
           title: 'Daily Summary',
-          href: null,
         }}
       />
       <Tabs.Screen
         name="reconciliation"
         options={{
           title: 'Reconciliation',
-          href: null,
         }}
       />
       <Tabs.Screen
         name="ratings"
         options={{
           title: 'Customer Reviews',
-          href: null,
         }}
       />
       <Tabs.Screen
         name="books"
         options={{
           title: 'Financial Records',
-          href: null,
         }}
       />
       <Tabs.Screen
         name="subscription"
         options={{
           title: 'Subscription',
-          href: null,
         }}
       />
       <Tabs.Screen
         name="refer"
         options={{
           title: 'Refer & Earn',
-          href: null,
         }}
       />
       <Tabs.Screen
         name="notifications"
         options={{
           title: 'Notifications',
-          href: null,
         }}
       />
       <Tabs.Screen
         name="printer"
         options={{
           title: 'Receipt Printer',
-          href: null,
         }}
       />
       <Tabs.Screen
         name="payment-methods"
         options={{
           title: 'Payment Methods',
-          href: null,
         }}
       />
       <Tabs.Screen
         name="setup-guide"
         options={{
           title: 'Setup Guide',
-          href: null,
           // Draws its own ScreenHeader (with WebView-aware back handling) — see setup-guide.tsx.
           headerShown: false,
         }}
@@ -596,7 +558,6 @@ export default function OwnerLayout() {
         name="settings"
         options={{
           title: 'Settings',
-          href: null,
           // Draws its own ScreenHeader per screen — see settings/_layout.tsx.
           headerShown: false,
         }}
@@ -611,7 +572,6 @@ export default function OwnerLayout() {
         name="close-account"
         options={{
           title: 'Close Account',
-          href: null,
         }}
       />
     </Tabs>

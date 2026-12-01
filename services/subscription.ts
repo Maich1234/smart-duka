@@ -1,4 +1,6 @@
 import api from './api';
+import { useAuthStore } from '@/store/authStore';
+import { saveShopDeadline } from '@/utils/subscriptionDeadline';
 
 // Everything on the pricing/activation screens comes from these endpoints —
 // prices, trial length, marketing copy, promo discounts. Nothing is
@@ -81,11 +83,7 @@ export interface SubscriptionAccess {
   expiresAt: string | null;
   cancelled: boolean;
   /**
-   * Whether the signed-in user (role-aware — staff get `staffGraceExtraDays`
-   * beyond the owner's lock) may still record a transaction right now. Mirrors
-   * requirePaidShop's own check, so the till can enforce the same cutoff
-   * locally instead of relying on a network round trip that offline may
-   * never make.
+   * Whether the shop is allowed to record new transactions before the deadline.
    */
   canTransact: boolean;
 }
@@ -135,7 +133,12 @@ export async function getPlans(): Promise<PlansResponse> {
 }
 
 export async function getMySubscription(): Promise<MySubscriptionResponse> {
-  const res = await api.get('/subscriptions/me');
+  const shopId = useAuthStore.getState().user?.shop?._id;
+  const res = await api.get<MySubscriptionResponse>('/subscriptions/me');
+  const access = res.data.data.access;
+  if (shopId && useAuthStore.getState().user?.shop?._id === shopId) {
+    saveShopDeadline(shopId, access.canTransact ? access.expiresAt : null);
+  }
   return res.data;
 }
 
@@ -149,19 +152,6 @@ export async function activateTrial(): Promise<{
   message: string;
 }> {
   const res = await api.post('/subscriptions/trial', {});
-  return res.data;
-}
-
-/**
- * Re-sends the renewal link via push + email — the same two channels the
- * reminder cron uses. This is the paywall's "Resend payment link" action for
- * an owner who dismissed or can't find the original notification. Compliant
- * with the no-purchase-surface rule below: it never returns or opens a URL
- * itself, it only asks the backend to dispatch one through channels outside
- * the app binary.
- */
-export async function resendRenewalLink(): Promise<{ success: boolean; message: string; emailSent?: boolean }> {
-  const res = await api.post('/subscriptions/resend-link');
   return res.data;
 }
 

@@ -22,7 +22,12 @@ export const QueryError: React.FC<QueryErrorProps> = ({
     <Text style={styles.title}>Something went wrong</Text>
     <Text style={styles.message}>{message}</Text>
     {onRetry && (
-      <AnimatedPressable onPress={onRetry} style={styles.btn}>
+      <AnimatedPressable
+        onPress={onRetry}
+        style={styles.btn}
+        accessibilityRole="button"
+        accessibilityLabel="Try again"
+      >
         <Ionicons name="refresh-outline" size={15} color={Colors.white} />
         <Text style={styles.btnText}>Try Again</Text>
       </AnimatedPressable>
@@ -70,6 +75,7 @@ const styles = StyleSheet.create({
     gap: 6,
     backgroundColor: Colors.primary,
     paddingHorizontal: Spacing.lg,
+    minHeight: 44,
     paddingVertical: 11,
     borderRadius: 10,
   },

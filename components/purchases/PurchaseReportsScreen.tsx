@@ -1,17 +1,17 @@
+import { LoadingState } from '@/components/ui/LoadingState';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { useTabBarHeight } from '@/hooks/useTabBarHeight';
-import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { ListSkeleton } from '@/components/ui/ListSkeleton';
 import { QueryError } from '@/components/ui/QueryError';
 import { PeriodSegmentControl } from '@/components/reports/PeriodSegmentControl';
 import { TrendChart } from '@/components/reports/TrendChart';
 import { useAuthStore, type AuthState } from '@/store/authStore';
 import { usePermission } from '@/utils/permissions';
-import { getPurchaseAnalytics } from '@/services/purchases';
+import { getPurchaseAnalytics, type PurchaseAnalytics } from '@/services/purchases';
 import { formatCurrency } from '@/utils/formatters';
 import { purchaseCostCategoryMeta } from '@/constants/purchaseCostCategories';
 import type { ReportPeriod } from '@/services/reports';
@@ -21,10 +21,10 @@ import { Spacing } from '@/constants/Spacing';
 import { BorderRadius } from '@/constants/BorderRadius';
 import { Shadows } from '@/constants/Shadows';
 
-const PERIOD_CAPTION: Record<ReportPeriod, string> = {
-  daily: 'today',
-  weekly: 'this week',
-  monthly: 'this month',
+const PURCHASE_PERIODS: Record<ReportPeriod, string> = {
+  daily: '7 days',
+  weekly: '8 weeks',
+  monthly: '6 months',
 };
 
 interface SplitTileProps {
@@ -40,8 +40,10 @@ const SplitTile: React.FC<SplitTileProps> = ({ icon, label, value, tint, tintBg 
     <View style={[styles.splitIconWrap, { backgroundColor: tintBg }]}>
       <Ionicons name={icon} size={15} color={tint} />
     </View>
-    <Text style={styles.splitValue} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
-    <Text style={styles.splitLabel} numberOfLines={2}>{label}</Text>
+    <View style={styles.splitText}>
+      <Text style={styles.splitLabel}>{label}</Text>
+      <Text style={styles.splitValue}>{value}</Text>
+    </View>
   </View>
 );
 
@@ -57,11 +59,11 @@ interface RankRowProps {
 
 const RankRow: React.FC<RankRowProps> = ({ rank, title, subtitle, amount, share, isLast }) => (
   <View style={[styles.rankRow, !isLast && styles.rowBorder]}>
-    <View style={[styles.rankBar, { width: `${Math.max(share * 100, 2)}%` }]} />
+    <View style={[styles.rankBar, { width: `${Math.max(share * 100, 0)}%` }]} />
     <Text style={styles.rankNumber}>{rank}</Text>
     <View style={styles.rankText}>
-      <Text style={styles.rankTitle} numberOfLines={1}>{title}</Text>
-      <Text style={styles.rankSub} numberOfLines={1}>{subtitle}</Text>
+      <Text style={styles.rankTitle}>{title}</Text>
+      <Text style={styles.rankSub}>{subtitle}</Text>
     </View>
     <Text style={styles.rankAmount}>{amount}</Text>
   </View>
@@ -89,9 +91,6 @@ export function PurchaseReportsScreen() {
     queryKey: ['purchaseAnalytics', period],
     queryFn: () => getPurchaseAnalytics({ period }),
     enabled: canView && canViewPrices,
-    // Keep showing the current period's analytics while the next one loads,
-    // instead of the whole screen dropping to a skeleton on every tab tap.
-    placeholderData: keepPreviousData,
   });
 
   if (!canView || !canViewPrices) {
@@ -108,30 +107,6 @@ export function PurchaseReportsScreen() {
     );
   }
 
-  const analytics = data?.data;
-
-  if (isLoading && !analytics) {
-    return <ListSkeleton rows={4} heroHeight={180} />;
-  }
-
-  if (isError || !analytics) {
-    return <QueryError onRetry={refetch} />;
-  }
-
-  const { summary, series, costBreakdown, topProducts, supplierSpend } = analytics;
-  const hasSpend = summary.totalProcurementCost > 0;
-
-  const costTotal = costBreakdown.reduce((sum, c) => sum + c.amount, 0);
-  const topProductMax = Math.max(...topProducts.map((p) => p.totalCost), 1);
-  const supplierMax = Math.max(...supplierSpend.map((s) => s.totalSpend), 1);
-
-  // What share of every shilling spent went on getting goods in rather than on
-  // the goods — the single number most worth acting on here.
-  const overheadShare =
-    summary.totalProcurementCost > 0
-      ? Math.round((summary.totalAdditionalCosts / summary.totalProcurementCost) * 100)
-      : 0;
-
   return (
     <ScrollView
       style={styles.flex}
@@ -140,16 +115,50 @@ export function PurchaseReportsScreen() {
       refreshControl={
         <RefreshControl
           refreshing={isRefetching}
-          onRefresh={refetch}
+          onRefresh={() => { void refetch(); }}
           tintColor={Colors.primary}
           colors={[Colors.primary]}
         />
       }
     >
       <View style={styles.section}>
-        <PeriodSegmentControl value={period} onChange={setPeriod} />
+        <PeriodSegmentControl value={period} onChange={setPeriod} labels={PURCHASE_PERIODS} />
       </View>
 
+      {!data?.data ? (
+        isLoading ? (
+          <LoadingState />
+        ) : (
+          <QueryError message="Could not load this period’s purchase report." onRetry={refetch} />
+        )
+      ) : (
+        <PurchaseReportContent analytics={data.data} currency={currency} refreshFailed={isError} />
+      )}
+    </ScrollView>
+  );
+}
+
+function PurchaseReportContent({ analytics, currency, refreshFailed }: {
+  analytics: PurchaseAnalytics;
+  currency?: string;
+  refreshFailed: boolean;
+}) {
+  const { period, summary, series, costBreakdown, topProducts, supplierSpend } = analytics;
+  const hasSpend = summary.totalProcurementCost > 0;
+  const costTotal = costBreakdown.reduce((sum, c) => sum + c.amount, 0);
+  const topProductMax = Math.max(...topProducts.map((p) => p.totalCost), 1);
+  const supplierMax = Math.max(...supplierSpend.map((s) => s.totalSpend), 1);
+  const overheadShare = hasSpend
+    ? Math.round((summary.totalAdditionalCosts / summary.totalProcurementCost) * 100)
+    : 0;
+
+  return (
+    <>
+      {refreshFailed && (
+        <Text style={[styles.section, styles.centerSub]} accessibilityLiveRegion="polite">
+          Could not refresh. Showing the last loaded report.
+        </Text>
+      )}
       {/* ── Hero ───────────────────────────────────────────────────── */}
       <View style={styles.section}>
         <LinearGradient
@@ -158,12 +167,12 @@ export function PurchaseReportsScreen() {
           end={{ x: 1, y: 1 }}
           style={styles.hero}
         >
-          <Text style={styles.heroLabel}>TOTAL PROCUREMENT COST</Text>
-          <Text style={styles.heroValue} numberOfLines={1} adjustsFontSizeToFit>
+          <Text style={styles.heroLabel} accessibilityRole="header">Total spent buying stock</Text>
+          <Text style={styles.heroValue}>
             {formatCurrency(summary.totalProcurementCost, currency)}
           </Text>
           <Text style={styles.heroSub}>
-            Everything spent buying stock {PERIOD_CAPTION[period]}
+            Last {PURCHASE_PERIODS[period]}
           </Text>
 
           {hasSpend && (
@@ -198,7 +207,7 @@ export function PurchaseReportsScreen() {
         <View style={styles.section}>
           <View style={styles.card}>
             <EmptyState
-              title={`No purchases ${PERIOD_CAPTION[period]}`}
+              title={`No purchases in the last ${PURCHASE_PERIODS[period]}`}
               subtitle="Record a purchase, or pick a wider period, to see procurement analytics here."
             />
           </View>
@@ -208,20 +217,6 @@ export function PurchaseReportsScreen() {
           {/* ── Averages ───────────────────────────────────────────── */}
           <View style={styles.section}>
             <View style={styles.splitRow}>
-              <SplitTile
-                icon="cube-outline"
-                label="Spent on goods"
-                value={formatCurrency(summary.totalInventoryPurchased, currency)}
-                tint={Colors.primary}
-                tintBg={Colors.primarySubtle}
-              />
-              <SplitTile
-                icon="car-outline"
-                label="Extra costs"
-                value={formatCurrency(summary.totalAdditionalCosts, currency)}
-                tint={Colors.accentDark}
-                tintBg={Colors.accentSubtle}
-              />
               <SplitTile
                 icon="calculator-outline"
                 label="Average per purchase"
@@ -234,7 +229,7 @@ export function PurchaseReportsScreen() {
 
           {/* ── Trend ──────────────────────────────────────────────── */}
           <View style={styles.section}>
-            <Text style={styles.sectionLabel}>SPEND OVER TIME</Text>
+            <Text style={styles.sectionLabel} accessibilityRole="header">SPEND OVER TIME</Text>
             <View style={styles.chartCard}>
               <TrendChart
                 series={series.map((point) => ({
@@ -242,7 +237,8 @@ export function PurchaseReportsScreen() {
                   date: point.date,
                   total: point.grandTotal,
                 }))}
-                emptyMessage={`No purchases ${PERIOD_CAPTION[period]}`}
+                currency={currency}
+                emptyMessage={`No purchases in the last ${PURCHASE_PERIODS[period]}`}
               />
             </View>
           </View>
@@ -250,12 +246,11 @@ export function PurchaseReportsScreen() {
           {/* ── Extra-cost breakdown ───────────────────────────────── */}
           {costBreakdown.length > 0 && (
             <View style={styles.section}>
-              <Text style={styles.sectionLabel}>
+              <Text style={styles.sectionLabel} accessibilityRole="header">
                 WHERE THE EXTRA COSTS WENT
               </Text>
               <Text style={styles.sectionHint}>
-                Share of the {formatCurrency(summary.totalAdditionalCosts, currency)} above, not of
-                total spend.
+                Share of extra costs totaling {formatCurrency(summary.totalAdditionalCosts, currency)}.
               </Text>
               <View style={styles.card}>
                 {costBreakdown.map((entry, index) => {
@@ -287,7 +282,7 @@ export function PurchaseReportsScreen() {
           {/* ── Top products ───────────────────────────────────────── */}
           {topProducts.length > 0 && (
             <View style={styles.section}>
-              <Text style={styles.sectionLabel}>MOST BOUGHT PRODUCTS</Text>
+              <Text style={styles.sectionLabel} accessibilityRole="header">MOST BOUGHT PRODUCTS</Text>
               <View style={styles.card}>
                 {topProducts.map((product, index) => (
                   <RankRow
@@ -307,7 +302,7 @@ export function PurchaseReportsScreen() {
           {/* ── Supplier spend ─────────────────────────────────────── */}
           {supplierSpend.length > 0 && (
             <View style={styles.section}>
-              <Text style={styles.sectionLabel}>SPEND BY SUPPLIER</Text>
+              <Text style={styles.sectionLabel} accessibilityRole="header">SPEND BY SUPPLIER</Text>
               <View style={styles.card}>
                 {supplierSpend.map((supplier, index) => (
                   <RankRow
@@ -325,7 +320,7 @@ export function PurchaseReportsScreen() {
           )}
         </>
       )}
-    </ScrollView>
+    </>
   );
 }
 
@@ -405,9 +400,11 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.72)',
   },
 
-  splitRow: { flexDirection: 'row', gap: 10 },
+  splitRow: { gap: Spacing.sm },
   splitTile: {
-    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     backgroundColor: Colors.surface,
     borderRadius: BorderRadius.lg,
     borderWidth: 1,
@@ -423,6 +420,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  splitText: { flex: 1, gap: 2 },
   splitValue: {
     fontSize: Typography.size.small,
     fontFamily: Typography.fontFamilyBold,
@@ -439,7 +437,7 @@ const styles = StyleSheet.create({
   sectionLabel: {
     fontSize: Typography.size.caption,
     fontFamily: Typography.fontFamilySemiBold,
-    color: Colors.textTertiary,
+    color: Colors.textSecondary,
     letterSpacing: 1,
     marginBottom: 8,
   },
@@ -491,8 +489,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   costFill: { height: 4, borderRadius: 2, backgroundColor: Colors.accent },
-  costAmountWrap: { alignItems: 'flex-end', gap: 2 },
+  costAmountWrap: { maxWidth: '48%', alignItems: 'flex-end', gap: 2 },
   costAmount: {
+    textAlign: 'right',
     fontSize: Typography.size.small,
     fontFamily: Typography.fontFamilySemiBold,
     color: Colors.textPrimary,
@@ -538,6 +537,8 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
   },
   rankAmount: {
+    maxWidth: '48%',
+    textAlign: 'right',
     fontSize: Typography.size.small,
     fontFamily: Typography.fontFamilySemiBold,
     color: Colors.textPrimary,

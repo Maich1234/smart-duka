@@ -1,4 +1,7 @@
+import { useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { deadlineIsOpen, readShopDeadline } from '@/utils/subscriptionDeadline';
 import { getMySubscription } from '@/services/subscription';
 import { useAuthStore } from '@/store/authStore';
 
@@ -17,6 +20,26 @@ export const useSubscription = () => {
     staleTime: 5 * 60_000,
   });
 
+  const serverAccess = query.data?.data?.access;
+  const savedDeadline = readShopDeadline(user?.shop?._id);
+  const expiresAt = savedDeadline === undefined ? serverAccess?.expiresAt : savedDeadline;
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    const remaining = expiresAt ? Date.parse(expiresAt) - Date.now() : 0;
+    const timer = remaining > 0 ? setTimeout(() => setClock(Date.now()), Math.min(remaining, 2_147_000_000)) : undefined;
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setClock(Date.now());
+    });
+    return () => {
+      clearTimeout(timer);
+      appState.remove();
+    };
+  }, [expiresAt, clock]);
+  const canTrade = deadlineIsOpen(expiresAt) && (savedDeadline !== undefined || serverAccess?.canTransact !== false);
+  const access = serverAccess
+    ? { ...serverAccess, state: !canTrade && serverAccess.expiresAt ? 'locked' as const : serverAccess.state, canTransact: canTrade }
+    : undefined;
+
   const subscription = query.data?.data?.subscription ?? null;
   const plan = subscription?.plan && typeof subscription.plan === 'object' ? subscription.plan : null;
 
@@ -24,8 +47,10 @@ export const useSubscription = () => {
     subscription,
     /** The populated plan doc (chatLimits, features, pricing, ...) — null while loading or if plan is unpopulated. */
     plan,
-    /** Undefined while loading — callers must not lock on missing data. */
-    access: query.data?.data?.access,
+    access,
+    canTrade,
+    deadlineVerified: expiresAt !== undefined,
+    expiresAt,
     renewal: query.data?.data?.renewal ?? null,
     isLoading: query.isLoading,
     isError: query.isError,

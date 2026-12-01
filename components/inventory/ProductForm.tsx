@@ -10,7 +10,7 @@ import {
   BackHandler,
   type LayoutChangeEvent,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router/react-navigation';
+import { useFocusEffect } from 'expo-router';
 import { useTabBarHeight } from '@/hooks/useTabBarHeight';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Input } from '../ui/Input';
@@ -89,6 +89,8 @@ export interface ProductFormData {
 
 interface ProductFormProps {
   onCancel: () => void;
+  onKeepDraft?: () => void;
+  initialForm?: ProductFormData;
   onSave: () => void;
   form: ProductFormData;
   setForm: (form: ProductFormData) => void;
@@ -135,6 +137,8 @@ const HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 };
 
 export const ProductForm: React.FC<ProductFormProps> = ({
   onCancel,
+  onKeepDraft,
+  initialForm,
   onSave,
   form,
   setForm,
@@ -170,7 +174,7 @@ export const ProductForm: React.FC<ProductFormProps> = ({
   // against the real saved values, a create against the (possibly
   // barcode-prefilled) empty form. Only read inside handleCancel, so it's
   // fine that JSON.stringify isn't cheap; it never runs on a keystroke.
-  const initialFormRef = useRef(form);
+  const initialFormRef = useRef(initialForm ?? form);
   const isDirty = useCallback(
     () => JSON.stringify(form) !== JSON.stringify(initialFormRef.current),
     [form]
@@ -186,16 +190,19 @@ export const ProductForm: React.FC<ProductFormProps> = ({
     }
     alert({
       type: 'confirm',
-      title: 'Discard Changes?',
+      title: onKeepDraft ? 'Leave this product?' : 'Discard Changes?',
       message: isEditing
         ? 'You have unsaved changes to this product. Leaving now will discard them.'
-        : 'You have unsaved changes. Leaving now will discard this product.',
+        : onKeepDraft
+          ? 'Keep a draft on this device or discard your changes.'
+          : 'You have unsaved changes. Leaving now will discard this product.',
       buttons: [
         { label: 'Keep Editing', variant: 'ghost' },
+        ...(onKeepDraft ? [{ label: 'Keep Draft', variant: 'primary' as const, onPress: onKeepDraft }] : []),
         { label: 'Discard', variant: 'danger', onPress: onCancel },
       ],
     });
-  }, [isDirty, alert, isEditing, onCancel]);
+  }, [isDirty, alert, isEditing, onCancel, onKeepDraft]);
 
   useFocusEffect(
     useCallback(() => {
@@ -231,7 +238,7 @@ export const ProductForm: React.FC<ProductFormProps> = ({
   // onLayout) so a failed save can scroll straight to the first problem
   // instead of leaving the user to hunt for a generic "fill out all fields"
   // toast.
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   // Held as a ref, not unwrapped to `.current` here — reading a ref during
   // render is what the react-hooks/refs rule forbids, and both accesses below
   // happen inside callbacks (onLayout, and save) where it's legitimate.

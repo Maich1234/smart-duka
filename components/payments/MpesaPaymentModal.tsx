@@ -41,13 +41,12 @@ interface Props {
   onCancel: () => void;
   currency?: string;
   /**
-   * Fires once the STK push has been accepted and is awaiting the customer —
-   * the caller's cue to persist enough to recover this transaction if the app
-   * is backgrounded and killed before it resolves. Not called in resume mode
-   * (the caller already has a record; this would just overwrite its
-   * `saleItems` snapshot with whatever's in the cart *now*).
+   * Supplies the server transaction ID for recovery, including uncertain initiations.
    */
-  onInitiated?: (transactionId: string) => void;
+  onInitiated?: (transactionId: string, requestKey: string) => void;
+  onPrepareAttempt: (requestKey: string) => Promise<void>;
+  onRejectedAttempt: (requestKey: string) => void;
+  resumeRequestKey?: string;
   /**
    * Skips sending a new STK push and polls this existing transaction instead
    * — for reopening the modal against a payment recovered from a previous
@@ -55,16 +54,9 @@ interface Props {
    */
   resumeTransactionId?: string;
   /**
-   * Fires once, the moment polling independently determines the transaction
-   * is dead (`failed`/`cancelled`/`timeout`) — not just when the cashier
-   * dismisses that screen. Closing this modal (onCancel) unmounts it, which
-   * stops polling entirely; without this, a payment the cashier cancelled on
-   * while it was still genuinely pending would leave the caller's persisted
-   * record dangling with nothing to distinguish "still open" from "already
-   * resolved." Never fires for `success` — that has its own explicit
-   * `onSuccess`, tied to the cashier confirming the sale.
+   * Reports a definitive provider failure for the identified transaction.
    */
-  onResolved?: (status: 'failed' | 'cancelled' | 'timeout') => void;
+  onResolved?: (status: 'failed' | 'cancelled', transactionId: string) => void;
 }
 
 type ModalStatus = 'initiating' | 'pending' | 'success' | 'failed' | 'cancelled' | 'timeout';
@@ -90,10 +82,14 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
   onCancel,
   currency = 'KES',
   onInitiated,
+  onPrepareAttempt,
+  onRejectedAttempt,
+  resumeRequestKey,
   resumeTransactionId,
   onResolved,
 }) => {
   const { toast } = useAlert();
+  const [isUnconfirmed, setIsUnconfirmed] = useState(false);
   const [status, setStatus] = useState<ModalStatus>(resumeTransactionId ? 'pending' : 'initiating');
   const [transactionId, setTransactionId] = useState<string | null>(resumeTransactionId ?? null);
   const [receiptNumber, setReceiptNumber] = useState<string | null>(null);
@@ -111,13 +107,8 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
   const startTimeRef = useRef<number>(0);
   const consecutiveErrorsRef = useRef(0);
 
-  /**
-   * Idempotency key: generated ONCE when the modal opens for this payment intent.
-   * Stays constant across all retries for this same intent (article principle:
-   * "generate at the moment of user confirmation, not at the moment of the network call").
-   * Reset to a new value only when the modal closes and reopens (new intent).
-   */
-  const idempotencyKeyRef = useRef<string>('');
+  // Recover the same key when a request lost its response before returning a transaction ID.
+  const idempotencyKeyRef = useRef(resumeRequestKey ?? '');
 
   const pulseScale = useSharedValue(1);
 
@@ -154,8 +145,8 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
   // cancelling *before* this fires (while still `pending`) is a distinct,
   // still-open case the caller handles via onCancel instead.
   useEffect(() => {
-    if (status === 'failed' || status === 'cancelled' || status === 'timeout') {
-      onResolved?.(status);
+    if ((status === 'failed' || status === 'cancelled') && transactionId) {
+      onResolved?.(status, transactionId);
     }
     // onResolved is a caller-supplied callback, not reactive state this
     // effect should re-run for — only the status transition matters.
@@ -191,9 +182,10 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
     }
     try {
       const res = await getTransactionStatus(txId);
+      if (activeTxIdRef.current !== txId) return;
       consecutiveErrorsRef.current = 0;
       const s = res.data.status as MpesaTransactionStatus;
-      if (s !== 'pending') {
+      if (s !== 'pending' && s !== 'initiating') {
         stopPolling();
         if (s === 'success') {
           setReceiptNumber(res.data.mpesaReceiptNumber);
@@ -208,6 +200,7 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
         }
       }
     } catch (err: any) {
+      if (activeTxIdRef.current !== txId) return;
       // Distinguish transient network jitter from persistent server errors.
       // After MAX_CONSECUTIVE_ERRORS back-to-back failures we surface an error
       // rather than leaving staff waiting for the full 120s countdown.
@@ -216,8 +209,8 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
         consecutiveErrorsRef.current += 1;
         if (consecutiveErrorsRef.current >= MAX_CONSECUTIVE_ERRORS) {
           stopPolling();
-          setErrorMessage(err.response?.data?.message ?? 'Unable to reach payment server. Check your connection.');
-          setStatus('failed');
+          setErrorMessage('Could not check the payment status. Check again when connected.');
+          setStatus('timeout');
         }
       }
       // Pure network jitter — keep polling silently.
@@ -267,6 +260,7 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
   }, [checkStatusOnce]);
 
   const sendSTKPush = useCallback(async (key: string) => {
+    setIsUnconfirmed(false);
     setStatus('initiating');
     setTransactionId(null);
     setReceiptNumber(null);
@@ -278,11 +272,20 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
     consecutiveErrorsRef.current = 0;
 
     try {
+      await onPrepareAttempt(key);
+    } catch {
+      setErrorMessage('Could not save the payment attempt. Try again before asking the customer to pay.');
+      setStatus('failed');
+      return;
+    }
+
+    try {
       const res = await initiateSTKPush(phoneNumber, amount, accountReference, key);
       setTransactionId(res.data.transactionId);
+      onInitiated?.(res.data.transactionId, key);
 
       // If the server returned a cached idempotent result that's already resolved, surface it
-      if (res.idempotent && res.data.status !== 'pending') {
+      if (res.idempotent && res.data.status !== 'pending' && res.data.status !== 'initiating') {
         const s = res.data.status as MpesaTransactionStatus;
         if (s === 'success') {
           setReceiptNumber((res.data as any).mpesaReceiptNumber ?? null);
@@ -300,13 +303,23 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
 
       setStatus('pending');
       startTimeRef.current = Date.now();
-      onInitiated?.(res.data.transactionId);
       beginPolling(res.data.transactionId);
     } catch (err: any) {
-      setErrorMessage(err.response?.data?.message || err.message || 'Failed to send payment request');
-      setStatus('failed');
+      const response = err.response?.data;
+      if (response?.code === 'MPESA_INITIATION_UNCONFIRMED' && typeof response.transactionId === 'string') {
+        setTransactionId(response.transactionId);
+        onInitiated?.(response.transactionId, key);
+        setStatus('timeout');
+        return;
+      }
+      const rejected = (err.response?.status === 400 && response?.success === false)
+        || response?.code === 'MPESA_CALLBACK_UNAVAILABLE';
+      if (rejected) onRejectedAttempt(key);
+      setIsUnconfirmed(!rejected);
+      setErrorMessage(response?.message || 'Could not confirm the payment request. Resume to check the same attempt.');
+      setStatus(rejected ? 'failed' : 'timeout');
     }
-  }, [phoneNumber, amount, accountReference, beginPolling, onInitiated]);
+  }, [phoneNumber, amount, accountReference, beginPolling, onInitiated, onPrepareAttempt, onRejectedAttempt]);
 
   // Start the STK Push on mount, unless reopening against an already-sent
   // one — mounting *is* the open, and every field above is already at its
@@ -322,30 +335,35 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
       // pattern as useShiftClock's kickoff in ShiftGate.tsx — to keep them
       // out of the effect's own synchronous pass.
       startTimeRef.current = Date.now();
-      setTimeout(() => {
-        checkStatusOnce(resumeTransactionId);
+      const resumeTimer = setTimeout(() => {
         beginPolling(resumeTransactionId);
+        void checkStatusOnce(resumeTransactionId);
       }, 0);
+      return () => { clearTimeout(resumeTimer); stopPolling(); };
     } else {
-      // New payment intent → new idempotency key
-      idempotencyKeyRef.current = randomUUID();
-      sendSTKPush(idempotencyKeyRef.current);
+      const startTimer = setTimeout(() => {
+        if (!idempotencyKeyRef.current) idempotencyKeyRef.current = randomUUID();
+        void sendSTKPush(idempotencyKeyRef.current);
+      }, 0);
+      return () => { clearTimeout(startTimer); stopPolling(); };
     }
 
-    return () => {
-      stopPolling();
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /**
-   * Retry: reuses the SAME idempotency key so the server knows this is a retry
-   * of the same payment intent — not a new one. A resumed modal never sent
-   * its own STK push, so it has no key yet; a retry from there is genuinely
-   * a fresh attempt and needs one minted now.
-   */
+  // An unknown outcome reuses its saved key or polls its known transaction.
+  // A definitive provider failure permits a fresh attempt.
   const handleRetry = () => {
-    if (!idempotencyKeyRef.current) idempotencyKeyRef.current = randomUUID();
+    if (status === 'timeout' && transactionId) {
+      setErrorMessage(null);
+      setStatus('pending');
+      startTimeRef.current = Date.now();
+      beginPolling(transactionId);
+      void checkStatusOnce(transactionId);
+      return;
+    }
+    if (transactionId || !idempotencyKeyRef.current) idempotencyKeyRef.current = randomUUID();
+    setTransactionId(null);
     sendSTKPush(idempotencyKeyRef.current);
   };
 
@@ -355,6 +373,7 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
    * The cashier can type in the code (like QGR12345XY) to confirm on our end.
    */
   const handleVerifyReceipt = async () => {
+    if (isUnconfirmed && !transactionId) return;
     const code = verifyCode.trim().toUpperCase();
     if (code.length < 6) {
       toast({ type: 'error', message: 'Enter the full M-Pesa transaction code from the customer\'s SMS.' });
@@ -363,6 +382,10 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
     setVerifying(true);
     try {
       const res = await verifyByReceiptNumber(code);
+      if (transactionId && res.data.transactionId !== transactionId) {
+        toast({ type: 'error', message: 'This receipt belongs to a different payment request.' });
+        return;
+      }
       if (res.data.status === 'success') {
         setReceiptNumber(res.data.mpesaReceiptNumber);
         setTransactionId(res.data.transactionId);
@@ -508,33 +531,33 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
                   color={Colors.danger}
                 />
               </View>
-              <View style={[styles.statusBadge, styles.failedBadge]}>
-                <Text style={[styles.statusBadgeText, { color: Colors.danger }]}>
-                  {status === 'cancelled' ? 'Payment Cancelled' : status === 'timeout' ? 'Request Timed Out' : 'Payment Failed'}
+              <View style={[styles.statusBadge, status === 'timeout' ? styles.pendingBadge : styles.failedBadge]}>
+                <Text accessibilityLiveRegion="polite" style={[styles.statusBadgeText, { color: status === 'timeout' ? '#92400E' : Colors.danger }]}>
+                  {status === 'cancelled' ? 'Payment Cancelled' : status === 'timeout' ? 'Confirmation pending' : 'Payment Failed'}
                 </Text>
               </View>
               <Text style={styles.statusTitle}>
                 {status === 'cancelled' ? 'Customer Cancelled'
-                  : status === 'timeout' ? 'No Response'
+                  : status === 'timeout' ? 'Check payment status'
                   : 'Payment Not Completed'}
               </Text>
               <Text style={styles.statusSub}>
                 {errorMessage
                   || (status === 'cancelled' ? 'The customer dismissed the M-Pesa prompt.'
-                    : status === 'timeout' ? 'The customer did not respond in time.'
+                    : status === 'timeout' ? 'M-Pesa may still confirm this payment. Check its status before asking the customer to pay again.'
                     : 'The payment could not be processed.')}
               </Text>
 
               {/* ── Retry / Cancel row ─────────────────────────────────────── */}
               <View style={styles.retryRow}>
                 <Button
-                  title="Try Again"
+                  title={status === 'timeout' ? (transactionId ? 'Check status' : 'Resume payment') : 'Try again'}
                   leftIcon="refresh-outline"
                   onPress={handleRetry}
                   style={styles.retryBtn}
                 />
                 <Button
-                  title="Cancel"
+                  title="Close"
                   variant="outline"
                   onPress={onCancel}
                   style={styles.retryBtn}
@@ -542,15 +565,17 @@ const MpesaPaymentModalBody: React.FC<Omit<Props, 'visible'>> = ({
               </View>
 
               {/* ── Verify with M-Pesa code section ───────────────────────── */}
-              <AnimatedPressable
+              {(!isUnconfirmed || transactionId) && <AnimatedPressable
                 style={styles.verifyToggle}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: showVerifyInput }}
                 onPress={() => setShowVerifyInput((v) => !v)}
               >
                 <Ionicons name="shield-checkmark-outline" size={14} color={Colors.primary} />
                 <Text style={styles.verifyToggleText}>
                   {showVerifyInput ? 'Hide verification' : 'Customer already paid? Verify with M-Pesa code'}
                 </Text>
-              </AnimatedPressable>
+              </AnimatedPressable>}
 
               {showVerifyInput && (
                 <Animated.View entering={FadeInDown.duration(220)} style={styles.verifyBox}>

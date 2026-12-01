@@ -1,4 +1,7 @@
 import api from './api';
+import { prepareShopLogo } from '@/utils/prepareShopLogo';
+import { cacheReceiptBranding, cacheUploadedReceiptLogo } from '@/utils/receiptBranding';
+import { useAuthStore } from '@/store/authStore';
 import type { ShopPaymentMethod } from '@/constants/paymentMethods';
 import type { CreditSettings } from './credit';
 
@@ -30,6 +33,7 @@ export interface Shop {
    * Consultant chat) are available. Independent of subscription tier — a
    * subscriber can still opt out of AI processing for their shop. */
   aiEnabled?: boolean;
+  aiConsentVersion?: number;
   /** Owner kill switch for the till's camera barcode scanner. Defaults to on
    * (see PosScreen) — absent on shops that predate the setting. */
   barcodeScanningEnabled?: boolean;
@@ -66,7 +70,6 @@ export interface UpdateShopConfigData {
   showStaffCommission?: boolean;
   purchasingEnabled?: boolean;
   purchaseCostAllocationMethod?: 'quantity' | 'value' | 'none';
-  aiEnabled?: boolean;
   barcodeScanningEnabled?: boolean;
   /** Sent as the complete ordered list — array position becomes button order. */
   paymentMethods?: ShopPaymentMethod[];
@@ -75,22 +78,49 @@ export interface UpdateShopConfigData {
 }
 
 export const getShopConfig = async (): Promise<ShopConfigResponse> => {
-  const res = await api.get('/shop');
+  const res = await api.get<ShopConfigResponse>('/shop');
+  cacheReceiptBranding(res.data.data);
   return res.data;
 };
 
 export const updateShopConfig = async (data: UpdateShopConfigData): Promise<ShopConfigResponse> => {
-  const res = await api.put('/shop', data);
+  const res = await api.put<ShopConfigResponse>('/shop', data);
+  cacheReceiptBranding(res.data.data);
   return res.data;
 };
 
-export const uploadShopLogo = async (uri: string, mimeType: string): Promise<{ logoUrl: string }> => {
-  const form = new FormData();
-  form.append('logo', { uri, name: 'logo.jpg', type: mimeType } as any);
-  const res = await api.post('/shop/logo', form, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  });
-  return res.data.data;
+export async function updateAiConsent(enabled: boolean): Promise<ShopConfigResponse> {
+  const res = await api.put<ShopConfigResponse>('/shop/ai-consent', {
+    aiEnabled: enabled,
+    ...(enabled ? { aiConsentVersion: 1 } : {}),
+  }, { realtimeOnly: true });
+  return res.data;
+}
+
+export const uploadShopLogo = async (
+  asset: { uri: string; width: number; height: number; fileSize?: number },
+): Promise<{ logoUrl: string }> => {
+  const shopId = useAuthStore.getState().user?.shop?._id;
+  const image = await prepareShopLogo(asset);
+  try {
+    if (!shopId || useAuthStore.getState().user?.shop?._id !== shopId) {
+      throw new Error('The active shop changed. Choose the logo again.');
+    }
+    const form = new FormData();
+    if (image.blob) form.append('logo', image.blob, 'logo.png');
+    else form.append('logo', { uri: image.uri, name: 'logo.png', type: 'image/png' } as unknown as Blob);
+    const res = await api.post<{ data: { logoUrl: string } }>('/shop/logo', form, {
+      realtimeOnly: true,
+      ...(image.blob ? {} : { headers: { 'Content-Type': 'multipart/form-data' } }),
+    });
+    const updated = res.data.data;
+    if (shopId && useAuthStore.getState().user?.shop?._id === shopId) {
+      cacheUploadedReceiptLogo(shopId, updated.logoUrl, image.base64);
+    }
+    return updated;
+  } finally {
+    image.cleanup();
+  }
 };
 
 export interface ReferralData {

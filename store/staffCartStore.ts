@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accountDraftStorage } from './accountDraftStorage';
 import type { Product } from '@/services/products';
 
 export interface CartEntry extends Product {
@@ -77,7 +77,8 @@ export const useCartStore = create<CartStore>()(
     }),
     {
       name: 'staff-cart-storage',
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: createJSONStorage(() => accountDraftStorage),
+      skipHydration: true,
     },
   ),
 );

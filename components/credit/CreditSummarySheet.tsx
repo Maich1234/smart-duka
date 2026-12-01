@@ -1,13 +1,5 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
-import Animated, {
-  Easing,
-  ReduceMotion,
-  useAnimatedStyle,
-  useSharedValue,
-  withDelay,
-  withTiming,
-} from 'react-native-reanimated';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BottomSheet, SheetScrollBody } from '@/components/ui/BottomSheet';
 import { Button } from '@/components/ui/Button';
@@ -22,6 +14,9 @@ interface CreditSummarySheetProps {
   visible: boolean;
   onClose: () => void;
   onConfirm: () => void;
+  onRetry?: () => void;
+  submitting?: boolean;
+  submitError?: string | null;
   customerName: string;
   /** Server-computed. Null while the account is still loading. */
   account: CreditAccount | null;
@@ -71,6 +66,9 @@ export const CreditSummarySheet: React.FC<CreditSummarySheetProps> = ({
   visible,
   onClose,
   onConfirm,
+  onRetry,
+  submitting = false,
+  submitError = null,
   customerName,
   account,
   saleAmount,
@@ -78,61 +76,31 @@ export const CreditSummarySheet: React.FC<CreditSummarySheetProps> = ({
   loading = false,
   error = null,
 }) => {
-  const resulting = (account?.outstanding ?? 0) + saleAmount;
-  const exceedsLimit = account != null && saleAmount > account.availableCredit;
+  const saleMinorUnits = Math.round((saleAmount + Number.EPSILON) * 100);
+  const resulting = (account?.outstanding ?? 0) + saleMinorUnits / 100;
+  const exceedsLimit = account != null && saleMinorUnits > Math.round(account.availableCredit * 100);
   const blocked = account != null && !account.canTakeCredit;
 
-  /**
-   * The resulting balance settles into place a beat after the sheet opens.
-   *
-   * It is the one figure here that doesn't exist yet — everything above it is a
-   * fact, this is a consequence — and letting it arrive last is what makes the
-   * before/after relationship legible instead of just stated. A 16px rise and a
-   * fade, once, on the row that matters; the rest of the sheet is already still
-   * by the time the eye reaches it.
-   */
-  const settle = useSharedValue(0);
-  useEffect(() => {
-    if (!visible || !account) {
-      settle.value = 0;
-      return;
-    }
-    settle.value = withDelay(
-      120,
-      withTiming(1, {
-        duration: 320,
-        easing: Easing.out(Easing.exp),
-        reduceMotion: ReduceMotion.System,
-      }),
-    );
-    // settle is a Reanimated shared value with a stable identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, account]);
-
-  const resultingStyle = useAnimatedStyle(() => ({
-    opacity: settle.value,
-    transform: [{ translateY: (1 - settle.value) * 16 }],
-  }));
-
-  const canConfirm = !loading && !!account && !exceedsLimit && !blocked && !error;
+  const invalidAmount = !Number.isFinite(saleAmount) || saleMinorUnits <= 0;
+  const canConfirm = !loading && !submitting && !!account && !invalidAmount && !exceedsLimit && !blocked && !error;
 
   return (
     <BottomSheet
       visible={visible}
-      onClose={onClose}
+      onClose={submitting ? () => {} : onClose}
       maxHeightPercent={78}
       footer={
         <View style={styles.footer}>
-          <Button title="Back" variant="ghost" onPress={onClose} style={styles.footerBtn} />
+          <Button title="Back" variant="ghost" onPress={onClose} disabled={submitting} style={styles.footerBtn} />
           <Button
-            title="Confirm Credit Sale"
+            title={error && onRetry ? 'Check account again' : 'Confirm credit sale'}
             leftIcon="checkmark-circle-outline"
-            onPress={onConfirm}
-            disabled={!canConfirm}
-            loading={loading}
+            onPress={error && onRetry ? onRetry : onConfirm}
+            disabled={!(error && onRetry) && !canConfirm}
+            loading={loading || submitting}
             style={styles.footerBtnPrimary}
             accessibilityHint={
-              canConfirm
+              canConfirm || (error && onRetry) || loading || submitting
                 ? undefined
                 : exceedsLimit
                   ? 'This sale is more than the customer has available'
@@ -145,8 +113,17 @@ export const CreditSummarySheet: React.FC<CreditSummarySheetProps> = ({
       <SheetScrollBody>
       <View style={styles.body}>
         <Text style={styles.heading}>Sell on credit</Text>
-        <Text style={styles.customer} numberOfLines={1}>{customerName}</Text>
+        <Text style={styles.customer}>{customerName}</Text>
 
+        {submitError && (
+          <View style={[styles.notice, styles.noticeDanger]} accessibilityLiveRegion="polite">
+            <Ionicons name="alert-circle-outline" size={16} color={Colors.danger} />
+            <Text style={styles.noticeText}>{submitError}</Text>
+          </View>
+        )}
+        {invalidAmount && (
+          <Text style={styles.noticeText}>A credit sale must be greater than zero.</Text>
+        )}
         {error ? (
           <View style={styles.notice}>
             <Ionicons name="cloud-offline-outline" size={16} color={Colors.danger} />
@@ -180,7 +157,7 @@ export const CreditSummarySheet: React.FC<CreditSummarySheetProps> = ({
               <Line label="This sale" value={formatCurrency(saleAmount, currency)} />
             </View>
 
-            <Animated.View style={[styles.resultBlock, resultingStyle]}>
+            <View style={styles.resultBlock}>
               <Line
                 label="Will owe"
                 value={formatCurrency(resulting, currency)}
@@ -192,7 +169,7 @@ export const CreditSummarySheet: React.FC<CreditSummarySheetProps> = ({
                 value={formatDate(account.dueAtPreview)}
                 tone="muted"
               />
-            </Animated.View>
+            </View>
 
             {/* Say why the button is off. Greyed says "not now" to anyone who
                 can see it and nothing at all to anyone who can't. */}

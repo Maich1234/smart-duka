@@ -7,7 +7,7 @@ import { router } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useOnboardingStore } from '@/store/onboardingStore';
 import { Typography } from '@/constants/Typography';
-import { BRAND } from '@/components/brand/DukanaMark';
+import { BRAND } from '@/components/brand/DuQanaMark';
 import { IntroPreview } from '@/components/onboarding/IntroPreview';
 
 const PAGES = [
@@ -19,7 +19,7 @@ const PAGES = [
 export default function OnboardingWelcome() {
   const [page, setPage] = useState(0);
   const reduceMotion = useReducedMotion();
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const current = PAGES[page];
   const changePage = (index: number) => {
     setPage(index);

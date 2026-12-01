@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import { AnimatedPressable } from '@/components/ui/AnimatedPressable';
-import { useNavigation } from 'expo-router/react-navigation';
+import { usePreventRemove } from 'expo-router';
 import { router } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useAlert } from '@/context/AlertContext';
@@ -33,6 +33,7 @@ import { Colors } from '@/constants/Colors';
 import { Typography } from '@/constants/Typography';
 import { Spacing } from '@/constants/Spacing';
 import { BorderRadius } from '@/constants/BorderRadius';
+import { posthog } from '@/services/posthog';
 
 /** Bundles/services carry no purchasable stock of their own — hidden from the picker. */
 const EXCLUDE_TYPES = 'bundle,service';
@@ -44,7 +45,7 @@ export function NewPurchaseScreen() {
   const canCreate = usePermission('create_purchases');
   const { toast, alert } = useAlert();
   const queryClient = useQueryClient();
-  const navigation = useNavigation();
+
 
   const {
     supplier, items, additionalCosts, paymentMethod,
@@ -107,10 +108,7 @@ export function NewPurchaseScreen() {
 
   // Guard against losing an in-progress purchase — fires on the header back
   // button, Android hardware back, and any programmatic pop of this screen.
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('beforeRemove', (e: any) => {
-      if (items.length === 0 && !supplier) return;
-      e.preventDefault();
+  const disableRemovalPrevention = usePreventRemove(items.length > 0 || !!supplier, ({ repeat }) => {
       alert({
         type: 'confirm',
         title: 'Discard Purchase?',
@@ -122,33 +120,44 @@ export function NewPurchaseScreen() {
             variant: 'danger',
             onPress: () => {
               clear();
-              navigation.dispatch(e.data.action);
+              repeat();
             },
           },
         ],
       });
-    });
-    return unsubscribe;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [navigation, items.length, supplier, clear]);
+  });
 
   const createMutation = useMutation({
+    networkMode: 'always',
     mutationFn: createPurchase,
-    onSuccess: (data) => {
+    onSuccess: (data, submitted) => {
+      posthog?.capture('purchase_recorded', {
+        payment_method: submitted.paymentMethod,
+        item_count: submitted.items.length,
+        additional_cost_count: submitted.additionalCosts.length,
+      });
       queryClient.invalidateQueries({ queryKey: ['purchases'] });
       queryClient.invalidateQueries({ queryKey: ['purchaseStats'] });
       queryClient.invalidateQueries({ queryKey: ['products'] });
       clear();
       setConfirmVisible(false);
       toast({ type: 'success', message: data.message || 'Purchase recorded and stock updated.' });
+      disableRemovalPrevention();
       router.replace(base as never);
     },
-    onError: (error: any) => {
+    onError: (error: any, submitted) => {
       if (isOfflineQueued(error)) {
+        posthog?.capture('purchase_recorded', {
+          payment_method: submitted.paymentMethod,
+          item_count: submitted.items.length,
+          additional_cost_count: submitted.additionalCosts.length,
+          saved_offline: true,
+        });
         clear();
         setConfirmVisible(false);
         toast({ type: 'info', message: 'Purchase saved offline. Will sync when connected.' });
-        router.replace(base as never);
+        disableRemovalPrevention();
+      router.replace(base as never);
         return;
       }
       toast({ type: 'error', message: mutationErrorMessage(error, 'Could not save this purchase.') });

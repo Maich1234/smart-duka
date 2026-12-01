@@ -31,6 +31,7 @@ import { Spacing } from '@/constants/Spacing';
 import { BorderRadius } from '@/constants/BorderRadius';
 import { Motion } from '@/constants/Motion';
 import { QueryError } from '@/components/ui/QueryError';
+import { posthog } from '@/services/posthog';
 
 type VelocityFilter = 'all' | 'fast' | 'slow' | 'stockout';
 
@@ -126,6 +127,7 @@ export default function OwnerInventory() {
     mutationFn: ({ id, quantity }: { id: string; quantity: number }) =>
       updateStock(id, quantity),
     onSuccess: () => {
+      posthog?.capture('inventory_stock_updated');
       queryClient.invalidateQueries({ queryKey: ['products'] });
       setStockModalVisible(false);
       toast({ type: 'success', message: 'Stock updated successfully' });
@@ -338,7 +340,7 @@ export default function OwnerInventory() {
           styles.listContent,
           { paddingBottom: tabBarHeight + Spacing.lg },
         ]}
-        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} />}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} />}
         // Pages load as the owner scrolls rather than from Prev/Next buttons.
         onEndReached={() => { if (hasNextPage && !isFetchingNextPage) fetchNextPage(); }}
         onEndReachedThreshold={0.5}

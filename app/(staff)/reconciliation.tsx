@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
-import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { PeriodSegmentControl } from '@/components/reports/PeriodSegmentControl';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ListSkeleton } from '@/components/ui/ListSkeleton';
@@ -34,9 +34,6 @@ export default function MyReconciliationScreen() {
   const { data, isLoading, isError, isRefetching, refetch } = useQuery({
     queryKey: ['my-reconciliation', period],
     queryFn: () => getCashierReconciliation({ period: toReconciliationPeriod(period) }),
-    // Keep the current period's figures on screen while the next period
-    // loads, instead of the card dropping to a skeleton on every tab tap.
-    placeholderData: keepPreviousData,
   });
 
   const enabled = data?.enabled ?? true;
@@ -50,7 +47,7 @@ export default function MyReconciliationScreen() {
       contentContainerStyle={[styles.content, { paddingBottom: tabBarHeight + Spacing.lg }]}
       showsVerticalScrollIndicator={false}
       refreshControl={
-        <RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} colors={[Colors.primary]} />
+        <RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} colors={[Colors.primary]} />
       }
     >
       <View style={styles.periodWrap}>
@@ -73,7 +70,7 @@ export default function MyReconciliationScreen() {
         />
       ) : (
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>SALES</Text>
+          <Text style={styles.sectionTitle} accessibilityRole="header">SALES</Text>
           <Row label={`Shifts (${mine.shiftsCount})`} value={`${mine.salesCount} sales`} />
           <Row label="Gross sales" value={formatCurrency(mine.grossSales)} />
           <Row label="Cash" value={formatCurrency(mine.byMethod.cash)} />
@@ -82,7 +79,7 @@ export default function MyReconciliationScreen() {
 
           {(mine.refunds.count > 0 || mine.voids.count > 0) && (
             <>
-              <Text style={[styles.sectionTitle, styles.sectionTitleSpaced]}>OUT</Text>
+              <Text style={[styles.sectionTitle, styles.sectionTitleSpaced]} accessibilityRole="header">OUT</Text>
               {mine.refunds.count > 0 && (
                 <Row label={`Refunds (${mine.refunds.count})`} value={`−${formatCurrency(mine.refunds.total)}`} />
               )}
@@ -92,7 +89,7 @@ export default function MyReconciliationScreen() {
             </>
           )}
 
-          <Text style={[styles.sectionTitle, styles.sectionTitleSpaced]}>DRAWER</Text>
+          <Text style={[styles.sectionTitle, styles.sectionTitleSpaced]} accessibilityRole="header">DRAWER</Text>
           <Row label="Expected cash" value={formatCurrency(mine.expectedCashTotal)} />
           <Row label="Counted" value={formatCurrency(mine.actualCashTotal)} />
 

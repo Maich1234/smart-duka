@@ -1,5 +1,8 @@
 import { getDb, isOfflineDbAvailable } from '@/utils/offlineDb';
+import type { SQLiteDatabase } from 'expo-sqlite';
+import type { Sale } from '@/services/sales';
 import { getProducts, type Product, type ProductVariant } from '@/services/products';
+import { useAuthStore } from '@/store/authStore';
 
 /** Server page size used while filling the cache. Bounded by the API's maxLimit. */
 const SYNC_PAGE_SIZE = 100;
@@ -65,6 +68,14 @@ function writeProducts(shopId: string, products: Product[]): void {
         ],
       );
     }
+    const pending = db.getAllSync<{ payload: string }>(
+      "SELECT payload FROM local_sales WHERE shop_id = ? AND status = 'pending_sync'",
+      [shopId],
+    );
+    for (const row of pending) {
+      const sale = JSON.parse(row.payload) as Sale;
+      writeOfflineStockDelta(db, shopId, sale.items);
+    }
   });
 }
 
@@ -78,9 +89,12 @@ export async function syncProductCache(shopId: string): Promise<number | null> {
   try {
     const all: Product[] = [];
     for (let page = 1; page <= MAX_SYNC_PAGES; page += 1) {
+      if (useAuthStore.getState().user?.shop?._id !== shopId) return null;
       const res = await getProducts({ page, limit: SYNC_PAGE_SIZE });
+      const pages = res.pagination?.pages ?? 1;
+      if (pages > MAX_SYNC_PAGES || useAuthStore.getState().user?.shop?._id !== shopId) return null;
       all.push(...res.data);
-      if (page >= (res.pagination?.pages ?? 1)) break;
+      if (page >= pages) break;
     }
     writeProducts(shopId, all);
     return all.length;
@@ -245,10 +259,6 @@ export type OfflineStockDelta = {
  * "Insufficient stock" — a permanent 4xx — and was thrown away. The cashier
  * saw nothing wrong until the day's takings came up short.
  *
- * Best-effort and deliberately not transactional with the queue write: a
- * missed decrement is a stale number, while a missed queue row is a lost sale.
- * The real quantity is restored on the next successful `syncProductCache`.
- *
  * Deliberately not clamped at zero — the till allows selling past zero
  * stock, and clamping here would make this irreversible: if the sale is
  * later permanently rejected, {@link restoreOfflineStockDelta} adds the same
@@ -261,34 +271,36 @@ export function applyOfflineStockDelta(shopId: string, deltas: OfflineStockDelta
 
   try {
     const db = getDb();
-    db.withTransactionSync(() => {
-      for (const delta of deltas) {
-        const row = db.getFirstSync<{ payload: string }>(
-          'SELECT payload FROM product_cache WHERE id = ? AND shop_id = ?',
-          [delta.productId, shopId],
-        );
-        if (!row) continue;
-
-        const product = JSON.parse(row.payload) as Product;
-        // Untracked products (services) have no stock to move.
-        if (product.trackInventory === false) continue;
-
-        if (delta.variantId) {
-          const variant = product.variants?.find((v) => v._id === delta.variantId);
-          if (!variant) continue;
-          variant.quantity = (variant.quantity ?? 0) - delta.quantity;
-        } else {
-          product.quantity = (product.quantity ?? 0) - delta.quantity;
-        }
-
-        db.runSync(
-          'UPDATE product_cache SET payload = ? WHERE id = ? AND shop_id = ?',
-          [JSON.stringify(product), delta.productId, shopId],
-        );
-      }
-    });
+    db.withTransactionSync(() => writeOfflineStockDelta(db, shopId, deltas));
   } catch (err) {
     console.warn('[productCache] stock delta failed:', (err as Error).message);
+  }
+}
+
+/** Updates stock inside a transaction owned by the caller. */
+export function writeOfflineStockDelta(db: SQLiteDatabase, shopId: string, deltas: OfflineStockDelta[]): void {
+  for (const delta of deltas) {
+    const row = db.getFirstSync<{ payload: string }>(
+      'SELECT payload FROM product_cache WHERE id = ? AND shop_id = ?',
+      [delta.productId, shopId],
+    );
+    if (!row) continue;
+
+    const product = JSON.parse(row.payload) as Product;
+    if (product.trackInventory === false) continue;
+
+    if (delta.variantId) {
+      const variant = product.variants?.find((v) => v._id === delta.variantId);
+      if (!variant) continue;
+      variant.quantity = (variant.quantity ?? 0) - delta.quantity;
+    } else {
+      product.quantity = (product.quantity ?? 0) - delta.quantity;
+    }
+
+    db.runSync(
+      'UPDATE product_cache SET payload = ? WHERE id = ? AND shop_id = ?',
+      [JSON.stringify(product), delta.productId, shopId],
+    );
   }
 }
 

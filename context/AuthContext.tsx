@@ -1,18 +1,23 @@
 import React, { createContext, useCallback, useContext, useEffect } from 'react';
 import { router } from 'expo-router';
 import axios from 'axios';
+import NetInfo from '@react-native-community/netinfo';
 import * as Haptics from 'expo-haptics';
 import { useQueryClient } from '@tanstack/react-query';
 import { clearProductCache } from '@/utils/productCache';
 import { useAuthStore } from '@/store/authStore';
 import { login as loginApi, getProfile } from '@/services/auth';
 import { API_BASE_URL } from '@/constants/config';
+import { loadAccountDrafts } from '@/store/accountDrafts';
+import { blockStoredSession } from '@/utils/authStorage';
+import { useAlert } from '@/context/AlertContext';
 import { clearAll } from '@/utils/storage';
 import { waitForHydration } from '@/utils/hydration';
+import { posthog, posthogLog } from '@/services/posthog';
 import {
+  clearDeliveredNotifications,
   registerDeviceForNotifications,
   unregisterDeviceFromNotifications,
-  getNotificationsPreference,
 } from '@/services/notifications';
 
 interface AuthContextType {
@@ -46,9 +51,35 @@ let logoutInProgress = false;
 // to outrun both.
 const SESSION_VALIDATION_DEADLINE = 900;
 
+function identifyUser(user: NonNullable<ReturnType<typeof useAuthStore.getState>['user']>) {
+  posthog?.identify(user._id, {
+    $set: {
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      shop_id: user.shop._id,
+      shop_name: user.shop.name,
+    },
+  });
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, setAuth, logout: storeLogout, isLoading, setLoading } = useAuthStore();
   const queryClient = useQueryClient();
+  const { toast } = useAlert();
+  const clearSession = useCallback(async () => {
+    posthog?.reset();
+    const draftReset = loadAccountDrafts(null);
+    const storeReset = storeLogout();
+    queryClient.clear();
+    clearProductCache();
+    void clearAll().catch(() => {});
+    void clearDeliveredNotifications().catch(() => {});
+    const results = await Promise.allSettled([storeReset, blockStoredSession(), draftReset]);
+    if (results[0].status === 'rejected' && results[1].status === 'rejected') {
+      toast({ type: 'error', message: 'Could not remove the saved session from device storage. Do not share this device until the storage issue is resolved.' });
+    }
+  }, [queryClient, storeLogout, toast]);
 
   useEffect(() => {
     // Revalidates the hydrated session against the server. Resolves as soon as
@@ -56,6 +87,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // settles, so whoever is waiting on it routes to login rather than
     // flashing a dashboard belonging to an account that is no longer valid.
     const validateSession = async (storedUser: NonNullable<typeof user>) => {
+      const original = useAuthStore.getState();
       try {
         await getProfile();
       } catch (error: any) {
@@ -64,26 +96,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // cached session must survive, or offline-first is dead on arrival
         // (the login screen can't authenticate without a connection).
         if (error?.response?.status === 401) {
-          // Same reasoning as the manual logout below: an invalid session
-          // must not leave its cached shop data (payment methods, sales,
-          // everything else) sitting in memory for whoever uses the device
-          // next.
-          queryClient.clear();
-          await clearAll();
-          storeLogout();
+          const current = useAuthStore.getState();
+          if (current.user?._id === storedUser._id && current.refreshToken === original.refreshToken) {
+            await clearSession();
+          }
         }
         return;
       }
-      // Re-registers this device's FCM token on every app start (not just at
-      // login) — otherwise a token that rotated or never made it to the
-      // backend (e.g. permission granted after first login) stays out of sync
-      // until the user manually logs out/in again. Deliberately not awaited:
-      // a confirmed-good session shouldn't wait on a notifications lookup.
-      void (async () => {
-        if (storedUser.role === 'owner' && (await getNotificationsPreference())) {
-          registerDeviceForNotifications();
-        }
-      })().catch(() => {});
     };
 
     const initAuth = async () => {
@@ -100,6 +119,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const storedUser = useAuthStore.getState().user;
       if (storedUser) {
+        identifyUser(storedUser);
+        posthogLog.info('authenticated session restored', { account_role: storedUser.role });
+        await loadAccountDrafts(storedUser);
         // Bounded wait, not an open one. getProfile() carries a 12s timeout,
         // and holding the splash for that long on a stalled connection would
         // punish every cashier to spare the rare one with a dead token. So:
@@ -123,20 +145,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // setLoading/storeLogout are zustand actions (stable); queryClient is the
     // single app-wide instance from _layout.tsx (also stable) — listing it
     // keeps this mount-only rather than silencing the rule.
-  }, [setLoading, storeLogout, queryClient]);
+  }, [setLoading, clearSession]);
+
+  useEffect(() => {
+    if (!user || isLoading) return;
+    let connected = false;
+    let prompt = user.role === 'owner';
+    return NetInfo.addEventListener((state) => {
+      const online = state.isConnected === true && state.isInternetReachable !== false;
+      if (online && !connected) {
+        void registerDeviceForNotifications(prompt);
+        prompt = false;
+      }
+      connected = online;
+    });
+  }, [user, isLoading]);
 
   const login = async (email: string, password: string) => {
+    if (logoutInProgress) return { success: false, message: 'Duqana is still signing out. Try again.' };
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       const response = await loginApi(email, password);
       if (response.success) {
         const { token, refreshToken, ...userData } = response.data;
-        setAuth(userData, token, refreshToken);
-        // Only owners receive sales-anomaly/low-stock pushes — skip the
-        // permission prompt for staff, who'd never get a notification.
-        // Also respect a previously-saved "notifications off" preference.
-        if (userData.role === 'owner' && (await getNotificationsPreference())) {
-          registerDeviceForNotifications();
+        await loadAccountDrafts(userData);
+        try {
+          await setAuth(userData, token, refreshToken);
+          identifyUser(userData);
+          posthogLog.info('authenticated session established', { account_role: userData.role });
+        } catch {
+          await clearSession();
+          return { success: false, message: 'Could not save a secure session on this device. Try signing in again.' };
         }
         return { success: true, role: userData.role };
       }
@@ -164,39 +203,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Best-effort server-side revocation of the refresh token (raw axios:
       // must not be queued offline, and needs no auth header). Fire and
       // forget — logout must never hang on a dead connection.
-      const { refreshToken } = useAuthStore.getState();
+      const { token, refreshToken } = useAuthStore.getState();
       if (refreshToken) {
         axios
           .post(`${API_BASE_URL}/auth/logout`, { refreshToken }, { timeout: 5000 })
           .catch(() => {});
+      } else {
+        void unregisterDeviceFromNotifications(token).catch(() => {});
       }
-      // Must run before clearAll/storeLogout — it needs the still-valid auth token.
-      await unregisterDeviceFromNotifications();
-      // Shop data on a shared device — a staff member signing out must not
-      // leave the next person able to browse it. clearAll() only wipes the
-      // AsyncStorage-persisted React Query cache; the live in-memory
-      // queryClient (shop config incl. payment methods, sales, products,
-      // everything) survives logout untouched unless cleared here too —
-      // without this, a payment method removed and saved right before
-      // logging out (or logging in as someone else on the same device)
-      // could still read back from the stale in-memory cache.
-      clearProductCache();
-      queryClient.clear();
-      await clearAll();
-      storeLogout();
+      await clearSession();
       router.replace('/(auth)/login');
     } finally {
       // Reset after navigation settles so a fresh login can log out again.
       setTimeout(() => { logoutInProgress = false; }, 2000);
     }
-  }, [storeLogout, queryClient]);
+  }, [clearSession]);
 
   const refreshUser = async () => {
     try {
+      const start = useAuthStore.getState();
       const profile = await getProfile();
-      if (profile.success) {
+      if (profile.success && start.user?._id === useAuthStore.getState().user?._id && !logoutInProgress) {
         const currentToken = useAuthStore.getState().token;
-        setAuth(profile.data as any, currentToken!);
+        if (currentToken) await setAuth(profile.data as any, currentToken);
       }
     } catch {
       if (__DEV__) console.error('Failed to refresh user profile');

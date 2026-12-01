@@ -1,18 +1,20 @@
 import { useShopConfigQuery } from '@/hooks/useShopConfig';
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, StyleSheet, FlatList, RefreshControl, Text, BackHandler, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, FlatList, RefreshControl, Text, BackHandler } from 'react-native';
 import { AnimatedPressable } from '@/components/ui/AnimatedPressable';
-import { useFocusEffect } from "expo-router/react-navigation";
-import { router } from 'expo-router';
+import { useNetInfo } from '@react-native-community/netinfo';
+import { router, useFocusEffect } from 'expo-router';
 import { useAlert } from '@/context/AlertContext';
 import { useTabBarHeight } from '@/hooks/useTabBarHeight';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { useAuthStore, type AuthState } from '@/store/authStore';
+import { ListSkeleton } from '@/components/ui/ListSkeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { getProducts, type Product, type ProductVariant } from '@/services/products';
+import { captureAnalytics } from '@/services/productAnalytics';
 import { createSale, getMySales, voidSale, refundSale, type Sale, type SaleItem, type CreateSaleData } from '@/services/sales';
 import { getPaymentStatus } from '@/services/paymentConfig';
-import { getTransactionStatus } from '@/services/mpesa';
+import { isFinalMpesaFailure, getTransactionStatus, isMpesaPaymentRecorded } from '@/services/mpesa';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { ProductCard } from '@/components/inventory/ProductCard';
 import { ContextualSearchBar } from '@/components/ui/ContextualSearchBar';
@@ -46,14 +48,17 @@ import { getCustomerById } from '@/services/customers';
 import type { CreditAccount } from '@/services/customers';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCartStore, cartKey } from '@/store/staffCartStore';
+import { draftAccountKey } from '@/store/accountDraftStorage';
 import { usePendingMpesaStore, type PendingMpesaPayment } from '@/store/pendingMpesaStore';
 import { isOfflineDbAvailable } from '@/utils/offlineDb';
-import { syncProductCache, searchCachedProducts, applyOfflineStockDelta, PRODUCT_CACHE_STALE_MS } from '@/utils/productCache';
+import { syncProductCache, searchCachedProducts, PRODUCT_CACHE_STALE_MS } from '@/utils/productCache';
 import { addOrIncrementCartItem } from '@/utils/cartOperations';
 import { randomUUID } from '@/utils/uuid';
 import { buildOptimisticSale } from '@/utils/saleBuilder';
 import { enqueueOperation, processQueue } from '@/utils/offlineQueue';
-import { saveLocalSale, onLocalSaleSynced } from '@/utils/localSales';
+import { onLocalSaleSynced } from '@/utils/localSales';
+import { getReceiptBranding } from '@/utils/receiptBranding';
+import { deadlineIsOpen } from '@/utils/subscriptionDeadline';
 import { useLocalSales } from '@/hooks/useLocalSales';
 import { useSubscription } from '@/hooks/useSubscription';
 
@@ -88,6 +93,12 @@ interface PosScreenProps {
 
 export function PosScreen({ showBack = false }: PosScreenProps) {
   const user = useAuthStore((s: AuthState) => s.user);
+  const accountKey = draftAccountKey(user);
+  const isActiveAccount = () => !!accountKey && accountKey === draftAccountKey(useAuthStore.getState().user);
+  const getPendingPayment = () => isActiveAccount() ? usePendingMpesaStore.getState().payment : null;
+  const clearPendingPayment = (transactionId: string) => {
+    if (isActiveAccount()) usePendingMpesaStore.getState().clear(transactionId);
+  };
   const tabBarHeight = useTabBarHeight();
   const canRecordSale = usePermission('record_sale');
   const canMakeCreditSale = usePermission('make_credit_sale');
@@ -99,7 +110,13 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   const canRefundSale = canRefundOwn || canRefundAll;
   const canCreateProduct = usePermission('create_product');
   const { toast, alert } = useAlert();
-  const { access } = useSubscription();
+  const { canTrade, deadlineVerified, expiresAt, refetch: refetchSubscription } = useSubscription();
+  const checkoutBlockedMessage = deadlineVerified
+    ? user?.role === 'owner'
+      ? 'New sales are paused because the shop’s subscription has ended.'
+      : 'New sales are paused. Ask the shop owner to renew.'
+    : 'Connect to verify this shop’s subscription before recording sales.';
+  const canCheckoutNow = () => canTrade && deadlineIsOpen(expiresAt);
 
   const {
     value: search,
@@ -222,6 +239,9 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   // The network is now only a background sync. If SQLite is unavailable
   // (web without COOP/COEP), we fall back to the old server search.
   const shopId = user?.shop?._id ?? '';
+  const connection = useNetInfo();
+  const offline = connection.isConnected === false || connection.isInternetReachable === false;
+  const historyPage = offline ? 1 : salesPage;
   const cacheEnabled = !!shopId && isOfflineDbAvailable();
 
   // Background refresh of the mirror. React Query owns the staleness clock and
@@ -246,6 +266,7 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   const { data: cachedProducts } = useQuery({
     queryKey: ['productCache', shopId, searchQuery],
     queryFn: () => searchCachedProducts(shopId, searchQuery),
+    networkMode: 'always',
     enabled: cacheEnabled,
     placeholderData: keepPreviousData,
   });
@@ -255,6 +276,7 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   const { data: cachedCatalogue } = useQuery({
     queryKey: ['productCache', shopId, 'catalogue-presence'],
     queryFn: () => searchCachedProducts(shopId, ''),
+    networkMode: 'always',
     enabled: cacheEnabled,
   });
   const usingCache = cacheEnabled && cachedProducts !== undefined &&
@@ -302,15 +324,16 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   };
 
   const { data: mySalesData } = useQuery({
-    queryKey: ['mySales', salesPage],
-    queryFn: () => getMySales({ page: salesPage, limit: 10 }),
+    queryKey: ['mySales', historyPage],
+    queryFn: () => getMySales({ page: historyPage, limit: 10 }),
     enabled: canViewSales,
   });
 
   const { data: shopConfigData, refetch: refetchShopConfig } = useShopConfigQuery({ live: true });
-  const thankYouNote = shopConfigData?.data.receiptThankYouNote;
-  const shopLogoUrl = shopConfigData?.data.logoUrl;
-  const shopMotto = shopConfigData?.data.motto;
+  const receiptBranding = shopConfigData?.data?._id === shopId ? shopConfigData.data : getReceiptBranding(shopId);
+  const thankYouNote = receiptBranding?.receiptThankYouNote;
+  const shopLogoUrl = receiptBranding?.logoUrl;
+  const shopMotto = receiptBranding?.motto;
 
   const { data: paymentStatusData } = useQuery({
     queryKey: ['paymentStatus'],
@@ -361,21 +384,16 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   // no OPFS — isOfflineDbAvailable() false): there's nowhere on-device to
   // write, so that path falls back to the previous direct network call,
   // which already degrades correctly offline (services/api.ts).
+  const creditAttempt = React.useRef<{ draft: string; key: string } | null>(null);
+  const [creditSubmitError, setCreditSubmitError] = useState<string | null>(null);
   const createSaleMutation = useMutation({
+    networkMode: 'always',
     mutationFn: async (data: CreateSaleData): Promise<{ data: Sale; local: boolean }> => {
-      // Local-first completes before any network check ever runs, so a
-      // locked shop that stays offline would otherwise never be told no —
-      // requirePaidShop's rejection only arrives once the queue reaches the
-      // server. `access` is the same persisted-cache value the owner paywall
-      // redirect trusts, and `canTransact` is already role-aware (staff keep
-      // their extra grace window) — undefined (still loading) never blocks.
-      if (access?.canTransact === false) {
-        throw {
-          subscriptionLocked: true,
-          message: user?.role === 'owner'
-            ? 'Your subscription has ended. Renew to start recording sales again.'
-            : 'This shop\'s subscription has ended. Ask the shop owner to renew.',
-        };
+      if (!isActiveAccount()) throw new Error('The active account changed. Open the till again.');
+      // Recheck the cutoff immediately before committing a local sale.
+      // A cashier can leave this screen open across the deadline.
+      if (!canCheckoutNow()) {
+        throw { subscriptionLocked: true, message: checkoutBlockedMessage };
       }
       // Credit never takes the local-first path, on any device, regardless of
       // SQLite availability. The balance and limit it's checked against live
@@ -385,7 +403,15 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
       // outage fails visibly instead of queuing a debt to be created later
       // against whatever the balance happens to be by then.
       if (!isOfflineDbAvailable() || data.paymentMethod === CREDIT_METHOD_KEY) {
-        const res = await createSale(data);
+        if (data.paymentMethod !== CREDIT_METHOD_KEY) {
+          const res = await createSale(data);
+          return { data: res.data, local: false };
+        }
+        const draft = JSON.stringify(data);
+        if (creditAttempt.current?.draft !== draft) {
+          creditAttempt.current = { draft, key: randomUUID() };
+        }
+        const res = await createSale(data, creditAttempt.current.key);
         return { data: res.data, local: false };
       }
 
@@ -407,6 +433,7 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
         { method: 'POST', url: '/sales', body: data as unknown as Record<string, unknown> },
         localId,
         localId,
+        { shopId, sale: optimisticSale },
       );
       if (!queued) {
         // Nothing was saved anywhere — never claim otherwise.
@@ -416,21 +443,24 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
         };
       }
 
-      saveLocalSale(shopId, user?._id ?? null, optimisticSale);
-      // Take the stock down locally right away — the server hasn't
-      // necessarily seen this sale yet, so without this the mirror keeps
-      // offering units already in a customer's bag.
-      applyOfflineStockDelta(shopId, data.items.map((i) => ({
-        productId: i.productId,
-        variantId: i.variantId,
-        quantity: i.quantity,
-      })));
 
       processQueue();
 
       return { data: optimisticSale, local: true };
     },
-    onSuccess: ({ data, local }) => {
+    onSuccess: ({ data, local }, submitted) => {
+      if (!isActiveAccount()) return;
+      const pendingPayment = getPendingPayment();
+      if (pendingPayment && submitted.mpesaTransactionId === pendingPayment.transactionId) {
+        clearPendingPayment(pendingPayment.transactionId);
+        setPendingBanner(null);
+      }
+      if (submitted.paymentMethod === CREDIT_METHOD_KEY) {
+        creditAttempt.current = null;
+        setCreditSubmitError(null);
+        setCreditSummaryVisible(false);
+      }
+      captureAnalytics({ event: 'duqana_pos_sale_saved' });
       clearCart();
       setManualReceiptCode('');
       setMpesaMode('stk');
@@ -460,7 +490,20 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
         resyncCatalogue();
       }
     },
-    onError: (error: any) => {
+    onError: (error: any, submitted) => {
+      if (!isActiveAccount()) return;
+      if (submitted.paymentMethod === CREDIT_METHOD_KEY) {
+        const status = error?.response?.status;
+        if (status >= 400 && status < 500 && ![408, 409, 425, 429].includes(status)) {
+          creditAttempt.current = null;
+        }
+        if (error?.response?.data?.code === 'PAYMENT_METHOD_UNAVAILABLE') refetchShopConfig();
+        const unknownOutcome = 'Could not confirm whether the credit sale was saved. Keep this cart and retry after reconnecting.';
+        setCreditSubmitError(error?.outcomeUnknown ? unknownOutcome : mutationErrorMessage(error, unknownOutcome));
+        return;
+      }
+      const pending = getPendingPayment();
+      if (pending) setPendingBanner(pending);
       if (isOfflineUnavailable(error)) {
         // Nothing was saved anywhere — say so plainly instead of the
         // reassuring offline message, and keep the cart so it isn't retyped.
@@ -603,11 +646,19 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   );
   const products = usingCache ? cachedProducts ?? [] : serverProducts;
   const mySales = mySalesData?.data || [];
-  // Sales this device has made but the server hasn't confirmed yet, newest
-  // first — shown ahead of the server page so a sale appears the instant
-  // it's made. Only prepended on page 1: they're always the most recent
-  // sales, so they'd be a duplicate/out-of-order mess on any later page.
-  const displayedSales = salesPage === 1 ? [...localSales, ...mySales] : mySales;
+  const remoteIds = new Set(mySales.map((sale) => sale._id));
+  const pendingReceipts = localSales.filter((sale) => sale.localStatus !== 'synced');
+  const syncedReceipts = localSales.filter((sale) => sale.localStatus === 'synced');
+  const receiptTokens = new Map(syncedReceipts.map((sale) => [sale._id, sale.receiptToken]));
+  const recentReceipts = syncedReceipts.filter((sale) => !remoteIds.has(sale._id));
+  const serverReceipts = mySales.map((sale) => ({
+    ...sale,
+    receiptToken: sale.receiptToken ?? receiptTokens.get(sale._id),
+  }));
+  const confirmedReceipts = [...serverReceipts, ...recentReceipts]
+    .sort((first, second) => Date.parse(second.createdAt) - Date.parse(first.createdAt))
+    .slice(0, offline ? 50 : 10);
+  const displayedSales = historyPage === 1 ? [...pendingReceipts, ...confirmedReceipts] : serverReceipts;
   // Local search returns the whole matching set at once — there is no "next
   // page" at a counter. Paging only exists on the server fallback path.
   const canLoadMoreProducts = !usingCache && !!hasMoreProducts;
@@ -754,6 +805,10 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
       .join('\n') + '\n\nContinue with this sale? The shop owner will be notified.';
 
   const proceedToCheckout = () => {
+    if (!canCheckoutNow()) {
+      toast({ type: 'warning', message: checkoutBlockedMessage });
+      return;
+    }
     if (!saleMethods.some(method => method.key === paymentMethod)) {
       toast({ type: 'warning', message: 'No payment method is available. Ask the owner to enable one.' });
       return;
@@ -762,6 +817,12 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
     // actually connected M-Pesa Business. Everything else — cash, an
     // unconfigured M-Pesa, Airtel, a bank transfer — records and prints.
     if (paymentMethod === MPESA_METHOD_KEY && mpesaEnabled && mpesaMode === 'stk') {
+      const pending = getPendingPayment();
+      if (pending) {
+        setResumePayment(pending);
+        setMpesaModalVisible(true);
+        return;
+      }
       if (!isValidKenyanPhone(customerPhone)) {
         toast({ type: 'error', message: 'Enter a valid Kenyan number (e.g. +254712345678).' });
         return;
@@ -811,14 +872,24 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   const [creditSummaryError, setCreditSummaryError] = useState<string | null>(null);
   const [creditSummaryLoading, setCreditSummaryLoading] = useState(false);
 
+  const creditReviewVersion = React.useRef(0);
+  const closeCreditSummary = () => {
+    creditReviewVersion.current += 1;
+    setCreditSummaryVisible(false);
+  };
+
   const openCreditSummary = async () => {
     if (!creditCustomer) return;
+    const version = ++creditReviewVersion.current;
+    const isCurrentReview = () => version === creditReviewVersion.current && isActiveAccount();
     setCreditSummaryVisible(true);
+    setCreditSubmitError(null);
     setCreditAccount(null);
     setCreditSummaryError(null);
     setCreditSummaryLoading(true);
     try {
       const res = await getCustomerById(creditCustomer._id);
+      if (!isCurrentReview()) return;
       if (!res.data.account) {
         // Server-side permission changed under the cashier mid-sale, or the
         // account response is malformed — either way, nothing to confirm.
@@ -827,9 +898,10 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
       }
       setCreditAccount(res.data.account);
     } catch {
+      if (!isCurrentReview()) return;
       setCreditSummaryError('Could not check this customer\'s account. Check your connection and try again.');
     } finally {
-      setCreditSummaryLoading(false);
+      if (isCurrentReview()) setCreditSummaryLoading(false);
     }
   };
 
@@ -839,8 +911,8 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
       toast({ type: 'warning', message: 'Credit is no longer available. Review the payment methods before continuing.' });
       return;
     }
-    if (!creditCustomer) return;
-    setCreditSummaryVisible(false);
+    if (!creditCustomer || !creditAccount || totalAmount <= 0) return;
+    setCreditSubmitError(null);
     submitSale({
       items: buildSaleItems(),
       paymentMethod: CREDIT_METHOD_KEY,
@@ -875,7 +947,11 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
     // this same transaction's recovery may be running well after the fact.
     const items = resumePayment?.saleItems ?? buildSaleItems();
     setResumePayment(null);
-    usePendingMpesaStore.getState().clear();
+    if (!canCheckoutNow()) {
+      setPendingBanner(getPendingPayment());
+      toast({ type: 'warning', message: 'Payment confirmed. Its reference is saved. Sales are paused because the subscription has ended.' });
+      return;
+    }
     submitSale({
       items,
       paymentMethod: 'mpesa',
@@ -894,26 +970,49 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   // the modal's own polling the instant it unmounts). Either source lands on
   // the same three outcomes, so there's one place that decides what they mean.
   const checkPendingPayment = React.useCallback((payment: PendingMpesaPayment) => {
+    if (!payment.transactionId) {
+      setPendingBanner(payment);
+      return;
+    }
     return getTransactionStatus(payment.transactionId)
       .then((res) => {
         // The modal can open for this same transaction (via the banner's
         // "Check" button) while this call is still in flight — it's already
         // polling and will surface the outcome itself. Acting here too would
         // pop a second, conflicting confirm dialog on top of it.
-        if (mpesaModalVisibleRef.current) return;
+        if (mpesaModalVisibleRef.current || getPendingPayment()?.transactionId !== payment.transactionId) return;
         const s = res.data.status;
         if (s === 'success') {
+          if (!canCheckoutNow()) {
+            setPendingBanner(payment);
+            return;
+          }
           setPendingBanner(null);
           alert({
             type: 'confirm',
             title: 'M-Pesa Payment Confirmed',
             message: `A payment of ${formatCurrency(payment.amount, user?.shop?.currency)} from ${payment.phoneNumber} has gone through. Record this sale now?`,
             buttons: [
-              { label: 'Already recorded', variant: 'ghost', onPress: () => usePendingMpesaStore.getState().clear() },
+              {
+                label: 'Check for existing sale',
+                variant: 'ghost',
+                onPress: async () => {
+                  const recorded = await isMpesaPaymentRecorded(payment.transactionId, res.data.mpesaReceiptNumber);
+                  if (getPendingPayment()?.transactionId !== payment.transactionId) return;
+                  if (recorded) {
+                    clearPendingPayment(payment.transactionId);
+                    setPendingBanner(null);
+                    toast({ type: 'success', message: 'This payment is already linked to a sale.' });
+                  } else {
+                    setPendingBanner(payment);
+                    toast({ type: 'warning', message: 'Could not confirm an existing sale. The payment is still saved for review.' });
+                  }
+                },
+              },
               {
                 label: 'Record Sale',
                 onPress: () => {
-                  usePendingMpesaStore.getState().clear();
+                  if (getPendingPayment()?.transactionId !== payment.transactionId) return;
                   submitSale({
                     items: payment.saleItems,
                     paymentMethod: MPESA_METHOD_KEY,
@@ -923,26 +1022,25 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
               },
             ],
           });
-        } else if (s === 'pending') {
-          setPendingBanner(payment);
-        } else {
-          // failed / cancelled / timeout — nothing was charged, safe to drop.
-          usePendingMpesaStore.getState().clear();
+        } else if (isFinalMpesaFailure(s)) {
+          clearPendingPayment(payment.transactionId);
           setPendingBanner(null);
           toast({
             type: 'info',
-            message: `A pending M-Pesa payment of ${formatCurrency(payment.amount, user?.shop?.currency)} to ${payment.phoneNumber} did not complete.`,
+            message: `The M-Pesa payment of ${formatCurrency(payment.amount, user?.shop?.currency)} did not complete.`,
           });
+        } else {
+          setPendingBanner(payment);
         }
       })
       .catch(() => {
-        if (mpesaModalVisibleRef.current) return;
+        if (mpesaModalVisibleRef.current || getPendingPayment()?.transactionId !== payment.transactionId) return;
         // Outcome unknown (no connection right now) — keep watching/showing
         // the banner rather than guessing either way.
         setPendingBanner(payment);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.shop?.currency]);
+  }, [user?.shop?.currency, expiresAt, canTrade]);
 
   // Recover an M-Pesa payment left mid-flight by a previous app session (the
   // app was backgrounded and the process was later killed before the STK
@@ -951,12 +1049,12 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   // per shop session.
   useEffect(() => {
     if (!shopId) return;
-    const payment = usePendingMpesaStore.getState().payment;
+    const payment = getPendingPayment();
     if (!payment) return;
     if (payment.shopId !== shopId) {
       // Stale record from a different shop/login — never ask about money
       // that isn't this shop's to begin with.
-      usePendingMpesaStore.getState().clear();
+      clearPendingPayment(payment.transactionId);
       return;
     }
     checkPendingPayment(payment);
@@ -972,7 +1070,7 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   // the banner's "Check" button) so the two don't poll the same transaction
   // at once.
   useEffect(() => {
-    if (!pendingBanner || mpesaModalVisible) return;
+    if (!pendingBanner?.transactionId || mpesaModalVisible) return;
     const remaining = MAX_BACKGROUND_WATCH_MS - (Date.now() - new Date(pendingBanner.createdAt).getTime());
     if (remaining <= 0) return;
 
@@ -1051,23 +1149,23 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
                   <Ionicons name="chevron-forward" size={16} color={salesPage >= salesTotalPages ? '#94A3B8' : '#0F766E'} />
                 </AnimatedPressable>
               </View>
-            ) : null
+            ) : undefined
           }
         />
         <SaleDetailsModal
           visible={detailsModalVisible}
           onClose={() => setDetailsModalVisible(false)}
           sale={selectedSale}
-          shopName={user?.shop?.name || 'DuQana'}
+          shopName={receiptBranding?.name || user?.shop?.name || 'DuQana'}
           shopPhone={user?.shop?.phone}
           currency={user?.shop?.currency}
           thankYouNote={thankYouNote}
           logoUrl={shopLogoUrl}
           motto={shopMotto}
-          canVoid={canVoidSale}
+          canVoid={canTrade && !offline && canVoidSale}
           onVoid={handleVoid}
           voiding={voidMutation.isPending}
-          canRefund={canRefundSale}
+          canRefund={canTrade && !offline && canRefundSale}
           onRefund={handleRefund}
           refunding={refundMutation.isPending}
         />
@@ -1076,7 +1174,7 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   }
 
   return (
-    <ShiftGate>
+    <ShiftGate readOnly={!canTrade}>
     <KeyboardAvoidingView behavior="padding" style={styles.container}>
       <ScreenHeader
         title="Record Sale"
@@ -1086,12 +1184,28 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
         backgroundColor={Colors.background}
       />
       <ActiveShiftBar />
+      {!canTrade && (
+        <View style={styles.recoveryBanner} accessibilityRole="alert">
+          <Ionicons name="lock-closed-outline" size={16} color={Colors.warning} />
+          <Text style={styles.recoveryBannerText}>{checkoutBlockedMessage}</Text>
+          {((!deadlineVerified && !offline) || (deadlineVerified && user?.role === 'owner')) && (
+            <AnimatedPressable
+              accessibilityRole="button"
+              accessibilityLabel={deadlineVerified ? 'View subscription status' : 'Check subscription'}
+              style={styles.recoveryBannerBtn}
+              onPress={() => deadlineVerified ? router.push('/(owner)/subscription') : void refetchSubscription()}
+            >
+              <Text style={{ color: Colors.primary }}>{deadlineVerified ? 'View subscription status' : 'Check'}</Text>
+            </AnimatedPressable>
+          )}
+        </View>
+      )}
       {pendingBanner && (
         <View style={styles.recoveryBanner}>
           <Ionicons name="time-outline" size={16} color={Colors.warning} />
           <Text style={styles.recoveryBannerText}>
             M-Pesa payment of {formatCurrency(pendingBanner.amount, user?.shop?.currency)} to{' '}
-            {pendingBanner.phoneNumber} is still awaiting confirmation.
+            {pendingBanner.phoneNumber} needs review.
           </Text>
           <AnimatedPressable
             onPress={() => {
@@ -1101,9 +1215,9 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
             }}
             style={styles.recoveryBannerBtn}
             accessibilityRole="button"
-            accessibilityLabel="Check M-Pesa payment status"
+            accessibilityLabel={pendingBanner.transactionId ? "Check M-Pesa payment status" : "Resume M-Pesa payment"}
           >
-            <Text style={styles.recoveryBannerBtnText}>Check</Text>
+            <Text style={styles.recoveryBannerBtnText}>{pendingBanner.transactionId ? 'Check' : 'Resume'}</Text>
           </AnimatedPressable>
           <AnimatedPressable
             onPress={() => setPendingBanner(null)}
@@ -1175,7 +1289,9 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
         // search. This makes "no match" an explicit, distinct state from
         // "still typing" or "broken".
         ListEmptyComponent={
-          !usingCache && productsLoading ? <ActivityIndicator color={Colors.primary} /> : productsFailed && !usingCache ? (
+          offline && !usingCache ? (
+            <EmptyState title="Catalogue unavailable offline" subtitle="Connect once to download this shop's products to this device." />
+          ) : !usingCache && productsLoading ? <ListSkeleton rows={4} compact label="Loading products" /> : productsFailed && !usingCache ? (
             <EmptyState title="Could not load products" subtitle="Check your connection and try again. Your cart is still saved." actionLabel="Retry" onAction={() => refetchProducts()} />
           ) : <EmptyState
             title={search.trim() ? 'No matching products' : 'No products yet'}
@@ -1192,7 +1308,7 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
                     // returnTo=back: come back to the till afterwards rather
                     // than the Inventory list, which is where this flow lands
                     // by default.
-                    params: { returnTo: 'back' },
+                    params: { returnTo: 'back', productName: /\p{L}/u.test(search) ? search.trim() : undefined },
                   })
                 : undefined
             }
@@ -1239,6 +1355,7 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
                     }
                   }}
                   onCheckout={handleCheckout}
+                  checkoutBlocked={!canTrade}
                   loading={createSaleMutation.isPending}
                   mpesaEnabled={mpesaEnabled}
                   customerPhone={customerPhone}
@@ -1271,15 +1388,21 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
                         key={sale._id}
                         sale={sale}
                         showStaff={false}
-                        syncStatus={localStatus ? (localStatus === 'failed' ? 'failed' : 'syncing') : undefined}
-                        // A sale still syncing has no server record yet — its
-                        // details sheet (void/refund) needs one to act on.
-                        onPress={localStatus ? undefined : () => { setSelectedSale(sale); setDetailsModalVisible(true); }}
+                        syncStatus={localStatus === 'failed' ? 'failed' : localStatus === 'pending_sync' ? 'syncing' : undefined}
+                        onPress={localStatus === 'failed' ? undefined : () => {
+                          if (localStatus === 'pending_sync') {
+                            setCompletedSale(sale);
+                            setReceiptVisible(true);
+                          } else {
+                            setSelectedSale(sale);
+                            setDetailsModalVisible(true);
+                          }
+                        }}
                       />
                     );
                   })
                 )}
-                {salesTotalPages > 1 && (
+                {!offline && salesTotalPages > 1 && (
                   <View style={styles.paginationRow}>
                     <AnimatedPressable
                       onPress={() => setSalesPage((p) => Math.max(1, p - 1))}
@@ -1314,8 +1437,11 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
 
       <CreditSummarySheet
         visible={creditSummaryVisible}
-        onClose={() => setCreditSummaryVisible(false)}
+        onClose={closeCreditSummary}
         onConfirm={confirmCreditSale}
+        onRetry={openCreditSummary}
+        submitting={createSaleMutation.isPending}
+        submitError={creditSubmitError}
         customerName={creditCustomer?.name ?? ''}
         account={creditAccount}
         saleAmount={totalAmount}
@@ -1367,16 +1493,16 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
         visible={detailsModalVisible}
         onClose={() => setDetailsModalVisible(false)}
         sale={selectedSale}
-        shopName={user?.shop?.name || 'DuQana'}
-        shopPhone={user?.shop?.phone}
-        currency={user?.shop?.currency}
+        shopName={receiptBranding?.name || user?.shop?.name || 'DuQana'}
+        shopPhone={receiptBranding?.phone ?? user?.shop?.phone}
+        currency={receiptBranding?.currency ?? user?.shop?.currency}
         thankYouNote={thankYouNote}
         logoUrl={shopLogoUrl}
         motto={shopMotto}
-        canVoid={canVoidSale}
+        canVoid={canTrade && !offline && canVoidSale}
         onVoid={handleVoid}
         voiding={voidMutation.isPending}
-        canRefund={canRefundSale}
+        canRefund={canTrade && !offline && canRefundSale}
         onRefund={handleRefund}
         refunding={refundMutation.isPending}
       />
@@ -1385,9 +1511,9 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
         visible={receiptVisible}
         onClose={() => setReceiptVisible(false)}
         sale={completedSale}
-        shopName={user?.shop?.name || 'DuQana'}
-        shopPhone={user?.shop?.phone}
-        currency={user?.shop?.currency}
+        shopName={receiptBranding?.name || user?.shop?.name || 'DuQana'}
+        shopPhone={receiptBranding?.phone ?? user?.shop?.phone}
+        currency={receiptBranding?.currency ?? user?.shop?.currency}
         servedByName={user?.name}
         thankYouNote={thankYouNote}
         logoUrl={shopLogoUrl}
@@ -1408,31 +1534,46 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
           // just drop it — surface the banner immediately and let the
           // background watcher keep checking, instead of waiting for the
           // cashier to reopen this screen.
-          const stillOpen = usePendingMpesaStore.getState().payment;
+          const stillOpen = getPendingPayment();
           if (stillOpen) setPendingBanner(stillOpen);
           setResumePayment(null);
         }}
-        onResolved={() => {
-          // Polling itself determined this is dead — nothing left to watch.
-          usePendingMpesaStore.getState().clear();
+        onResolved={(_status, transactionId) => {
+          if (getPendingPayment()?.transactionId !== transactionId) return;
+          clearPendingPayment(transactionId);
           setPendingBanner(null);
         }}
-        resumeTransactionId={resumePayment?.transactionId}
-        onInitiated={
-          resumePayment
-            ? undefined
-            : (transactionId) => {
-                if (!shopId) return;
-                usePendingMpesaStore.getState().set({
-                  transactionId,
-                  shopId,
-                  phoneNumber: customerPhone,
-                  amount: totalAmount,
-                  saleItems: buildSaleItems(),
-                  createdAt: new Date().toISOString(),
-                });
-              }
-        }
+        resumeTransactionId={resumePayment?.transactionId || undefined}
+        resumeRequestKey={resumePayment?.requestKey}
+        onPrepareAttempt={async (requestKey) => {
+          if (!shopId || !isActiveAccount()) throw new Error('Checkout is no longer active.');
+          const pending = getPendingPayment();
+          if (pending && (pending.transactionId || pending.requestKey !== requestKey)) {
+            throw new Error('Check the earlier M-Pesa payment before sending a new request.');
+          }
+          await usePendingMpesaStore.getState().set({
+            transactionId: '',
+            requestKey,
+            shopId,
+            phoneNumber: resumePayment?.phoneNumber ?? (customerPhone),
+            amount: resumePayment?.amount ?? totalAmount,
+              saleItems: resumePayment?.saleItems ?? buildSaleItems(),
+            createdAt: pending?.createdAt ?? new Date().toISOString(),
+          });
+          if (!isActiveAccount()) throw new Error('Checkout is no longer active.');
+        }}
+        onInitiated={(transactionId, requestKey) => {
+          const pending = getPendingPayment();
+          if (pending && pending.requestKey === requestKey) {
+            void usePendingMpesaStore.getState().set({ ...pending, transactionId }).catch(() => {});
+          }
+        }}
+        onRejectedAttempt={(requestKey) => {
+          const pending = getPendingPayment();
+          if (!pending || pending.requestKey !== requestKey || pending.transactionId) return;
+          clearPendingPayment('');
+          setPendingBanner(null);
+        }}
       />
     </KeyboardAvoidingView>
     </ShiftGate>

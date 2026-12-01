@@ -36,6 +36,7 @@ interface CartSummaryProps {
   paymentMethod: string;
   onPaymentMethodChange: (method: string) => void;
   onCheckout: () => void;
+  checkoutBlocked?: boolean;
   loading?: boolean;
   /** True only when the shop has connected M-Pesa Business — enables STK Push. */
   mpesaEnabled?: boolean;
@@ -56,7 +57,7 @@ interface CartSummaryProps {
   /** The customer chosen for a credit sale, if any — required to check out on credit. */
   creditCustomerName?: string | null;
   /** Opens the customer picker/creator sheet. */
-  onPickCreditCustomer?: () => void;
+  onPickCreditCustomer: () => void;
 }
 
 /**
@@ -104,6 +105,7 @@ export const CartSummary: React.FC<CartSummaryProps> = ({
   paymentMethod,
   onPaymentMethodChange,
   onCheckout,
+  checkoutBlocked = false,
   loading = false,
   mpesaEnabled = false,
   customerPhone = '',
@@ -132,20 +134,21 @@ export const CartSummary: React.FC<CartSummaryProps> = ({
     onCustomerPhoneChange?.(normalizeKenyanPhoneInput(digits));
   };
 
+  const needsCreditCustomer = isCredit && !creditCustomerName;
   const checkoutLabel = stkSelected
     ? 'Send Payment Request'
     : isCredit
-      ? 'Review Credit Sale'
+      ? (needsCreditCustomer ? 'Choose customer' : 'Review credit sale')
       : 'Complete Sale';
   const checkoutIcon = stkSelected
     ? 'phone-portrait-outline'
     : isCredit
-      ? 'time-outline'
+      ? (needsCreditCustomer ? 'person-add-outline' : 'time-outline')
       : 'checkmark-circle-outline';
   // STK needs a number to push to; credit needs a named customer before there
   // is anyone to owe the debt. Every other combination records and prints.
   const missingReceipt = stkAvailable && mpesaMode === 'manual' && manualReceiptCode.trim().length < 6;
-  const checkoutDisabled = itemCount === 0 || methods.length === 0 || !methods.some((method) => method.key === paymentMethod) || (stkSelected && !mpesaReady) || missingReceipt || (isCredit && !creditCustomerName);
+  const checkoutDisabled = checkoutBlocked || itemCount === 0 || methods.length === 0 || !methods.some((method) => method.key === paymentMethod) || (stkSelected && !mpesaReady) || missingReceipt;
 
   return (
     <View style={styles.container}>
@@ -280,13 +283,9 @@ export const CartSummary: React.FC<CartSummaryProps> = ({
         </Animated.View>
       )}
 
-      {/* Credit requires a named customer before anything else — there is no
-          such thing as an anonymous debt. Tapping opens the picker/creator
-          sheet; the actual limit/balance check happens in the confirmation
-          sheet PosScreen shows next, never here. */}
       {isCredit && (
-        <Animated.View entering={FadeInDown.duration(220).springify()} exiting={FadeOut.duration(150)}>
-          <Text style={styles.phoneLabel}>Customer</Text>
+        <View>
+          <Text style={styles.phoneLabel}>Customer name (required)</Text>
           <AnimatedPressable
             onPress={onPickCreditCustomer}
             style={styles.creditCustomerRow}
@@ -301,13 +300,12 @@ export const CartSummary: React.FC<CartSummaryProps> = ({
             />
             <Text
               style={[styles.creditCustomerText, !creditCustomerName && styles.creditCustomerPlaceholder]}
-              numberOfLines={1}
             >
-              {creditCustomerName || 'Choose or add a customer'}
+              {creditCustomerName || 'Search by name or add a customer'}
             </Text>
             <Ionicons name="chevron-forward" size={16} color={Colors.textTertiary} />
           </AnimatedPressable>
-        </Animated.View>
+        </View>
       )}
 
       {/* M-Pesa without Daraja credentials — a Pochi, a personal number, or a
@@ -329,13 +327,13 @@ export const CartSummary: React.FC<CartSummaryProps> = ({
       <Button
         title={checkoutLabel}
         leftIcon={checkoutIcon}
-        onPress={onCheckout}
+        onPress={needsCreditCustomer ? onPickCreditCustomer : onCheckout}
         loading={loading}
         disabled={checkoutDisabled}
         // Greyed says "not now" to anyone who can see it and nothing at all to
         // anyone who can't. This is the one control on the screen that is ever
         // withheld, so it should be able to say what it is waiting for.
-        accessibilityHint={checkoutDisabled ? (isCredit ? 'Choose a customer first' : missingReceipt ? 'Enter the M-Pesa receipt code first' : 'Enter payment details first') : undefined}
+        accessibilityHint={missingReceipt ? 'Enter the M-Pesa receipt code first' : undefined}
         size="lg"
       />
     </View>

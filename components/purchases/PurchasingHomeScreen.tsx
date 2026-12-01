@@ -50,7 +50,7 @@ const ActionTile: React.FC<ActionTileProps> = ({ icon, title, onPress }) => (
     <View style={styles.actionIconWrap}>
       <Ionicons name={icon} size={18} color={Colors.primary} />
     </View>
-    <Text style={styles.actionTileText} numberOfLines={1}>{title}</Text>
+    <Text style={styles.actionTileText}>{title}</Text>
   </AnimatedPressable>
 );
 
@@ -65,6 +65,7 @@ export function PurchasingHomeScreen() {
   const tabBarHeight = useTabBarHeight();
   const canView = usePermission('view_purchases');
   const canCreate = usePermission('create_purchases');
+  const canViewPrices = usePermission('view_purchase_prices');
 
   const { data: shopConfigData, isLoading: loadingShopConfig, isError: shopConfigError, refetch: refetchShopConfig } = useQuery({
     queryKey: ['shopConfig'],
@@ -149,7 +150,7 @@ export function PurchasingHomeScreen() {
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingBottom: tabBarHeight + Spacing.xl, paddingTop: Spacing.md }}
       refreshControl={
-        <RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} colors={[Colors.primary]} />
+        <RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Colors.primary} colors={[Colors.primary]} />
       }
     >
       <View style={styles.statsGrid}>
@@ -177,7 +178,9 @@ export function PurchasingHomeScreen() {
         <View style={styles.tileRow}>
           <ActionTile icon="time-outline" title="History" onPress={() => go(`${base}/history`)} />
           <ActionTile icon="people-outline" title="Suppliers" onPress={() => go(`${base}/suppliers`)} />
-          <ActionTile icon="bar-chart-outline" title="Reports" onPress={() => go(`${base}/reports`)} />
+          {canViewPrices && (
+            <ActionTile icon="bar-chart-outline" title="Purchase Reports" onPress={() => go(`${base}/reports`)} />
+          )}
         </View>
       </View>
 
@@ -353,6 +356,7 @@ const styles = StyleSheet.create({
   },
   actionTile: {
     flex: 1,
+    paddingHorizontal: Spacing.xs,
     alignItems: 'center',
     gap: 8,
     backgroundColor: Colors.surface,
@@ -372,6 +376,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   actionTileText: {
+    textAlign: 'center',
     fontSize: Typography.size.caption,
     fontFamily: Typography.fontFamilySemiBold,
     color: Colors.textPrimary,

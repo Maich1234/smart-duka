@@ -9,3 +9,5 @@ export const printHtml = async (html: string): Promise<void> => {
   iframe.contentWindow!.print();
   setTimeout(() => document.body.removeChild(iframe), 2000);
 };
+
+export const shareHtmlPdf = printHtml;

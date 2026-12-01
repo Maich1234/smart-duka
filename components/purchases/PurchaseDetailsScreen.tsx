@@ -29,6 +29,7 @@ import { Typography } from '@/constants/Typography';
 import { Spacing } from '@/constants/Spacing';
 import { BorderRadius } from '@/constants/BorderRadius';
 import { Shadows } from '@/constants/Shadows';
+import { posthog } from '@/services/posthog';
 
 const STATUS_STYLE: Record<PurchaseStatus, { label: string; bg: string; fg: string; icon: keyof typeof Ionicons.glyphMap }> = {
   completed: { label: 'Completed', bg: Colors.successSubtle, fg: Colors.success, icon: 'checkmark-circle' },
@@ -105,13 +106,16 @@ export function PurchaseDetailsScreen() {
   // queued approve/cancel is safe, and must be reported as queued rather than
   // as a failure the user would retry by hand.
   const approveMutation = useMutation({
+    networkMode: 'always',
     mutationFn: () => approvePurchase(id),
     onSuccess: (res) => {
+      posthog?.capture('purchase_approved');
       invalidate();
       toast({ type: 'success', message: res.message || 'Purchase approved. Stock updated.' });
     },
     onError: (error: any) => {
       if (isOfflineQueued(error)) {
+        posthog?.capture('purchase_approved', { saved_offline: true });
         toast({ type: 'info', message: 'Approval will sync when connected.' });
         return;
       }
@@ -123,13 +127,16 @@ export function PurchaseDetailsScreen() {
   });
 
   const cancelMutation = useMutation({
+    networkMode: 'always',
     mutationFn: () => deletePurchase(id),
     onSuccess: (res) => {
+      posthog?.capture('purchase_cancelled');
       invalidate();
       toast({ type: 'success', message: res.message || 'Purchase cancelled.' });
     },
     onError: (error: any) => {
       if (isOfflineQueued(error)) {
+        posthog?.capture('purchase_cancelled', { saved_offline: true });
         toast({ type: 'info', message: 'Cancellation will sync when connected.' });
         return;
       }
@@ -200,7 +207,7 @@ export function PurchaseDetailsScreen() {
       refreshControl={
         <RefreshControl
           refreshing={isRefetching}
-          onRefresh={refetch}
+          onRefresh={() => { void refetch(); }}
           tintColor={Colors.primary}
           colors={[Colors.primary]}
         />

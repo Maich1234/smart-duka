@@ -201,6 +201,7 @@ export function buildReceiptEscPos(sale: Sale, options: EscPosReceiptOptions): U
 
   doc.align('left').divider();
   doc.columns('Invoice', sale.invoiceNumber);
+  if (sale.invoiceNumber.startsWith('PENDING-')) doc.line('Provisional receipt');
   doc.columns('Date', formatDateTime(sale.createdAt));
   doc.columns('Served By', sale.staff?.name ?? servedByName ?? '-');
   doc.columns('Payment', saleMethodLabel(sale).toUpperCase());

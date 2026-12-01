@@ -71,11 +71,11 @@ describe('localSales', () => {
     expect(getLocalSalesSnapshot(SHOP_ID).map((s) => s._id)).toEqual(['second', 'first']);
   });
 
-  it('resolveLocalSale removes the row — the server now owns this sale', () => {
+  it('resolveLocalSale keeps the confirmed receipt for offline reprinting', () => {
     saveLocalSale(SHOP_ID, USER_ID, makeSale('local-1'));
-    resolveLocalSale('local-1');
+    resolveLocalSale('local-1', makeSale('server-1', { invoiceNumber: 'INV-001' }));
 
-    expect(getLocalSalesSnapshot(SHOP_ID)).toHaveLength(0);
+    expect(getLocalSalesSnapshot(SHOP_ID)).toMatchObject([{ _id: 'server-1', invoiceNumber: 'INV-001', localStatus: 'synced' }]);
   });
 
   it('markLocalSaleFailed keeps the sale visible with the server\'s reason', () => {
@@ -126,7 +126,7 @@ describe('localSales', () => {
     markLocalSaleFailed('local-1', 'x');
     expect(synced).not.toHaveBeenCalled();
 
-    resolveLocalSale('local-1');
+    resolveLocalSale('local-1', makeSale('server-1', { invoiceNumber: 'INV-001' }));
     expect(synced).toHaveBeenCalledTimes(1);
     unsubscribe();
   });

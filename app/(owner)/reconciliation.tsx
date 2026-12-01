@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import Animated, { FadeInUp } from 'react-native-reanimated';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { AnimatedPressable } from '@/components/ui/AnimatedPressable';
 import { PeriodSegmentControl } from '@/components/reports/PeriodSegmentControl';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -98,9 +98,6 @@ function CashiersSection() {
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['reconciliation-cashiers', period],
     queryFn: () => getCashierReconciliation({ period: toReconciliationPeriod(period) }),
-    // Keep the current period's cashiers on screen while the next period
-    // loads, instead of the list dropping to a skeleton on every tab tap.
-    placeholderData: keepPreviousData,
   });
 
   const enabled = data?.enabled ?? true;
@@ -144,9 +141,6 @@ function MonthlySection() {
     // Rwanda...) that shifts the 1st back a day, so "August" would silently
     // fetch July's numbers.
     queryFn: () => getMonthlyReconciliation({ date: `${monthKey(monthDate)}-01` }),
-    // Keep the current month's figures on screen while the next month loads,
-    // instead of the whole card dropping to a skeleton on every month tap.
-    placeholderData: keepPreviousData,
   });
 
   const changeMonth = (delta: number) => {
@@ -172,7 +166,7 @@ function MonthlySection() {
         <AnimatedPressable onPress={() => changeMonth(-1)} style={styles.monthBtn} accessibilityRole="button" accessibilityLabel="Previous month">
           <Ionicons name="chevron-back" size={18} color={Colors.textSecondary} />
         </AnimatedPressable>
-        <Text style={styles.monthLabel}>
+        <Text style={styles.monthLabel} accessibilityLiveRegion="polite">
           {monthDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
         </Text>
         <AnimatedPressable
@@ -181,6 +175,7 @@ function MonthlySection() {
           style={[styles.monthBtn, isCurrentMonth && styles.monthBtnDisabled]}
           accessibilityRole="button"
           accessibilityLabel="Next month"
+          accessibilityState={{ disabled: isCurrentMonth }}
         >
           <Ionicons name="chevron-forward" size={18} color={isCurrentMonth ? Colors.textDisabled : Colors.textSecondary} />
         </AnimatedPressable>
@@ -306,9 +301,9 @@ const styles = StyleSheet.create({
 
   monthRow: { flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.md },
   monthBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,

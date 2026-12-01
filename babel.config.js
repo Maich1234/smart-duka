@@ -8,6 +8,6 @@ module.exports = function (api) {
       // which is a parse-time SyntaxError in Metro's non-module web output.
       ['babel-preset-expo', { web: { unstable_transformImportMeta: true } }],
     ],
-    plugins: ['react-native-reanimated/plugin'],
+
   };
 };

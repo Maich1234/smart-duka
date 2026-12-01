@@ -14,6 +14,7 @@ import { haptics } from '@/utils/haptics';
 import { Colors } from '@/constants/Colors';
 import { Typography } from '@/constants/Typography';
 import { Spacing } from '@/constants/Spacing';
+import { posthog } from '@/services/posthog';
 
 interface StartShiftSheetProps {
   visible: boolean;
@@ -46,6 +47,7 @@ export const StartShiftSheet: React.FC<StartShiftSheetProps> = ({
     setLoading(true);
     try {
       await startShift({ openingFloat: parsedFloat, openingNote: note.trim() || undefined });
+      posthog?.capture('shift_started');
       haptics.success();
       invalidateShift();
       toast({ type: 'success', message: 'Shift started. The till is yours!' });
@@ -65,6 +67,7 @@ export const StartShiftSheet: React.FC<StartShiftSheetProps> = ({
           openingNote: note.trim() || undefined,
           userId,
         });
+        posthog?.capture('shift_started', { saved_offline: true });
         haptics.success();
         invalidateShift();
         toast({
