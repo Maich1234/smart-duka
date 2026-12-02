@@ -28,7 +28,7 @@ export default function SplashScreen() {
 
   return (
     <View style={styles.container}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       {/* The same centred artwork, size and background as the native splash. */}
       <Image source={require('@/assets/images/brand-symbol.png')} style={styles.symbol}
         accessible accessibilityLabel="DuQana is opening" />
@@ -40,9 +40,9 @@ export default function SplashScreen() {
   );
 }
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: BRAND.green, justifyContent: 'center', alignItems: 'center' },
+  container: { flex: 1, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center' },
   symbol: { width: 160, height: 160 },
   footer: { position: 'absolute', bottom: 24, left: 24, right: 24, alignItems: 'center' },
-  wordmark: { color: '#FFFFFF', fontFamily: Typography.fontFamilyLogo, fontSize: 32 },
-  tagline: { color: '#D7EAE2', fontFamily: Typography.fontFamily, fontSize: 14, marginTop: 10 },
+  wordmark: { color: BRAND.green, fontFamily: Typography.fontFamilyLogo, fontSize: 32 },
+  tagline: { color: '#435E55', fontFamily: Typography.fontFamily, fontSize: 14, marginTop: 10 },
 });

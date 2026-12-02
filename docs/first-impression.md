@@ -13,17 +13,14 @@ bar claims to enable payment credentials, staff access, or alerts.
 
 ## Brand assets
 
-`assets/brand/symbol.svg` is the editable source for the simplified storefront
-and receipt symbol. The source retains DuQana's green, white and gold palette.
-`scripts/generate-brand-assets.cjs` renders the PNG set using Sharp (install
-Sharp in a local development environment before running the script).
+The supplied DuQana icon pack provides the iOS launcher, favicon and shared
+color mark at `assets/images/brand-symbol.png`. Gegola is registered at startup
+and used for the DuQana wordmark on sign-in, onboarding and the splash screen.
 
-- The iOS/legacy icon is an opaque 1024px square without small wordmark text.
-- Android foreground and monochrome artwork use a padded 1024px canvas; all
-  nontransparent pixels fit inside the central circular safe zone.
-- The favicon is an opaque 64px symbol on green for contrast on browser tabs.
-- Native and React Native splash surfaces share the same image, 160px image
-  width and green background in both system themes.
+`scripts/generate-brand-assets.cjs` refreshes the native splash and Android
+adaptive layers from the color mark. The full-color launcher and splash use a
+white background. The Android themed icon uses a white alpha mask, and push
+notifications use their existing density-specific silhouettes.
 
 The launch waits for the existing bounded session validation and persisted
 onboarding state. It adds no decorative delay. Font loading errors fall back

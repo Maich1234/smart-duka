@@ -20,7 +20,7 @@ export const AuthHeader: React.FC<AuthHeaderProps> = ({
 }) => (
   <View style={[styles.container, centered && styles.containerCentered, style]}>
     <View style={[styles.brandRow, centered && styles.brandRowCentered]}>
-      <Image source={require('@/assets/images/icon.png')} style={styles.logo} />
+      <Image source={require('@/assets/images/brand-symbol.png')} style={styles.logo} resizeMode="contain" accessible={false} />
       <Text style={styles.appName}>{APP_NAME}</Text>
     </View>
     <Text style={[styles.headline, centered && styles.textCentered]}>{headline}</Text>
@@ -48,14 +48,12 @@ const styles = StyleSheet.create({
   logo: {
     width: 38,
     height: 38,
-    borderRadius: 10,
     marginRight: 9,
   },
   appName: {
     fontSize: Typography.size.h3,
-    fontFamily: Typography.fontFamilySemiBold,
+    fontFamily: Typography.fontFamilyLogo,
     color: Colors.primary,
-    letterSpacing: -0.2,
   },
   headline: {
     fontSize: 30,

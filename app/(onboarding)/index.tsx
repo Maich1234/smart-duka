@@ -90,7 +90,7 @@ const styles = StyleSheet.create({
   shell: { flex: 1, width: '100%', maxWidth: 560, alignSelf: 'center' },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 24, paddingVertical: 8 },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  symbol: { width: 40, height: 40 },
+  symbol: { width: 40, height: 40, borderRadius: 10, backgroundColor: '#FFFFFF' },
   wordmark: { color: '#FFFFFF', fontFamily: Typography.fontFamilyLogo, fontSize: 25 },
   signIn: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12 },
   signInText: { color: '#FFFFFF', fontFamily: Typography.fontFamilySemiBold, fontSize: 14 },

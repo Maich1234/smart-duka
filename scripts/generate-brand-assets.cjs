@@ -1,27 +1,29 @@
-// Render the editable vector source; no network or image-generation dependency.
-// Run with `node scripts/generate-brand-assets.cjs` after installing sharp locally.
+// Run with `node scripts/generate-brand-assets.cjs` after installing Sharp locally.
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const sharp = require('sharp');
-const root = path.resolve(__dirname, '..');
-const out = path.join(root, 'assets/images');
-const green = '#004B39';
+
+const out = path.resolve(__dirname, '../assets/images');
+const canvas = { width: 1024, height: 1024 };
+const transparent = { ...canvas, channels: 4, background: '#00000000' };
+
 async function main() {
-  const svg = await fs.readFile(path.join(root, 'assets/brand/symbol.svg'), 'utf8');
-  const mono = svg.replace('#E0A653', '#FFFFFF');
-  const render = (source, size) => sharp(Buffer.from(source)).resize(size, size).png().toBuffer();
-  const symbol = await render(svg, 1024);
-  await fs.writeFile(path.join(out, 'brand-symbol.png'), symbol);
-  await fs.writeFile(path.join(out, 'splash-icon.png'), symbol);
-  await sharp({ create: { width: 1024, height: 1024, channels: 3, background: green } })
-    .composite([{ input: await render(svg, 820), gravity: 'centre' }]).removeAlpha().png().toFile(path.join(out, 'icon.png'));
-  // Actual artwork fits inside Android's central circular safe zone.
-  for (const [name, source] of [['android-icon-foreground.png', svg], ['android-icon-monochrome.png', mono]]) {
-    await sharp({ create: { width: 1024, height: 1024, channels: 4, background: '#00000000' } })
-      .composite([{ input: await render(source, 680), gravity: 'centre' }]).png().toFile(path.join(out, name));
-  }
-  await sharp({ create: { width: 1024, height: 1024, channels: 3, background: green } }).png().toFile(path.join(out, 'android-icon-background.png'));
-  await sharp({ create: { width: 64, height: 64, channels: 3, background: green } })
-    .composite([{ input: await render(svg, 60), gravity: 'centre' }]).removeAlpha().png().toFile(path.join(out, 'favicon.png'));
+  const symbol = await fs.readFile(path.join(out, 'brand-symbol.png'));
+  const foreground = await sharp(symbol).resize(560, 560).png().toBuffer();
+  const alpha = await sharp(foreground).extractChannel('alpha').toBuffer();
+  const monochrome = await sharp({
+    create: { width: 560, height: 560, channels: 3, background: '#FFFFFF' },
+  }).joinChannel(alpha).png().toBuffer();
+
+  await Promise.all([
+    fs.writeFile(path.join(out, 'splash-icon.png'), symbol),
+    sharp({ create: transparent }).composite([{ input: foreground, gravity: 'centre' }]).png()
+      .toFile(path.join(out, 'android-icon-foreground.png')),
+    sharp({ create: transparent }).composite([{ input: monochrome, gravity: 'centre' }]).png()
+      .toFile(path.join(out, 'android-icon-monochrome.png')),
+    sharp({ create: { ...canvas, channels: 3, background: '#FFFFFF' } }).png()
+      .toFile(path.join(out, 'android-icon-background.png')),
+  ]);
 }
+
 main().catch(error => { console.error(error); process.exitCode = 1; });
