@@ -206,6 +206,11 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
           label: 'Leave',
           variant: 'danger',
           onPress: () => {
+            // Abandoning a mid-sale STK push must not leave a dangling
+            // pending-payment record that the recovery banner would later
+            // ask about for a sale that no longer exists.
+            const pending = getPendingPayment();
+            if (pending?.transactionId) clearPendingPayment(pending.transactionId);
             clearCart();
             resetSaleFields();
             if (router.canGoBack()) router.back();
@@ -213,7 +218,7 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
         },
       ],
     });
-  }, [alert, cart.length, clearCart, resetSaleFields]);
+  }, [alert, cart.length, clearCart, resetSaleFields, getPendingPayment, clearPendingPayment]);
 
   // Intercept Android back button when mid-sale to prevent silent cart loss.
   useFocusEffect(
@@ -743,40 +748,48 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
   // richness as before, including the already-applied promotion and
   // commission); falls back to a plain catalog lookup, with no promo/
   // commission reconstruction, for the rare frozen-snapshot case.
-  const buildSaleItemSummaries = (items: CreateSaleData['items']): SaleItem[] => items.map((item) => {
-    const cartIndex = cart.findIndex((c) => c._id === item.productId && (c.cartVariantId ?? undefined) === item.variantId);
-    if (cartIndex !== -1) {
-      const cartItem = cart[cartIndex];
-      const promo = cartPromoResults[cartIndex];
-      const commission = (cartItem.cartVariantCommission ?? 0) * cartItem.cartQuantity;
-      return {
-        productId: item.productId,
-        productName: cartItem.name,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice ?? cartItem.cartUnitPrice ?? cartItem.sellingPrice,
-        subtotal: promo.subtotal,
-        ...(promo.discountAmount > 0 ? { discountAmount: promo.discountAmount } : {}),
-        ...(promo.appliedPromotionLabel ? { appliedPromotionLabel: promo.appliedPromotionLabel } : {}),
-        ...(commission > 0 ? { commissionAmount: commission } : {}),
-        ...(item.variantId ? { variantId: item.variantId, variantName: cartItem.cartVariantName } : {}),
-        unitOfMeasure: cartItem.unitOfMeasure,
-        productType: cartItem.productType,
-      };
-    }
+  const buildSaleItemSummaries = (items: CreateSaleData['items']): SaleItem[] =>
+    items
+      .map((item): SaleItem | null => {
+        const cartIndex = cart.findIndex((c) => c._id === item.productId && (c.cartVariantId ?? undefined) === item.variantId);
+        if (cartIndex !== -1) {
+          const cartItem = cart[cartIndex];
+          const promo = cartPromoResults[cartIndex];
+          const commission = (cartItem.cartVariantCommission ?? 0) * cartItem.cartQuantity;
+          return {
+            productId: item.productId,
+            productName: cartItem.name,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice ?? cartItem.cartUnitPrice ?? cartItem.sellingPrice,
+            subtotal: promo.subtotal,
+            ...(promo.discountAmount > 0 ? { discountAmount: promo.discountAmount } : {}),
+            ...(promo.appliedPromotionLabel ? { appliedPromotionLabel: promo.appliedPromotionLabel } : {}),
+            ...(commission > 0 ? { commissionAmount: commission } : {}),
+            ...(item.variantId ? { variantId: item.variantId, variantName: cartItem.cartVariantName } : {}),
+            unitOfMeasure: cartItem.unitOfMeasure,
+            productType: cartItem.productType,
+          };
+        }
 
-    const product = products.find((p) => p._id === item.productId);
-    const unitPrice = item.unitPrice ?? product?.sellingPrice ?? 0;
-    return {
-      productId: item.productId,
-      productName: product?.name ?? 'Item',
-      quantity: item.quantity,
-      unitPrice,
-      subtotal: unitPrice * item.quantity,
-      ...(item.variantId ? { variantId: item.variantId, variantName: product?.variants?.find((v) => v._id === item.variantId)?.name } : {}),
-      unitOfMeasure: product?.unitOfMeasure,
-      productType: product?.productType,
-    };
-  });
+        const product = products.find((p) => p._id === item.productId);
+        if (!product && item.unitPrice == null) {
+          // Product is not in the local catalogue and there's no override price.
+          // Recording a $0 line would silently corrupt the receipt and totals.
+          return null;
+        }
+        const unitPrice = item.unitPrice ?? product?.sellingPrice ?? 0;
+        return {
+          productId: item.productId,
+          productName: product?.name ?? 'Item',
+          quantity: item.quantity,
+          unitPrice,
+          subtotal: unitPrice * item.quantity,
+          ...(item.variantId ? { variantId: item.variantId, variantName: product?.variants?.find((v) => v._id === item.variantId)?.name } : {}),
+          unitOfMeasure: product?.unitOfMeasure,
+          productType: product?.productType,
+        };
+      })
+      .filter((item): item is SaleItem => item !== null);
 
   // Cart lines that would take a product/variant below zero stock. Bundles
   // are excluded — the server is authoritative on component stock, since a
@@ -816,7 +829,16 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
     // STK Push is the one flow with a precondition, and only when the shop has
     // actually connected M-Pesa Business. Everything else — cash, an
     // unconfigured M-Pesa, Airtel, a bank transfer — records and prints.
+    // STK Push cannot be sent while offline: it must reach Safaricom in real
+    // time, or the customer would get a payment prompt hours after leaving.
     if (paymentMethod === MPESA_METHOD_KEY && mpesaEnabled && mpesaMode === 'stk') {
+      if (offline) {
+        toast({
+          type: 'warning',
+          message: 'M-Pesa payment requests need an internet connection. Use Cash, or switch to Already Paid if the customer already paid.',
+        });
+        return;
+      }
       const pending = getPendingPayment();
       if (pending) {
         setResumePayment(pending);
@@ -1058,8 +1080,7 @@ export function PosScreen({ showBack = false }: PosScreenProps) {
       return;
     }
     checkPendingPayment(payment);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shopId]);
+  }, [shopId, checkPendingPayment]);
 
   // A payment the cashier cancelled out of (or that mount-time recovery
   // found) while it was still genuinely pending. Re-checks quietly in the

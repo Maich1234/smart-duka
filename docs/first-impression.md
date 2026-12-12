@@ -13,14 +13,7 @@ bar claims to enable payment credentials, staff access, or alerts.
 
 ## Brand assets
 
-The supplied DuQana icon pack provides the iOS launcher, favicon and shared
-color mark at `assets/images/brand-symbol.png`. Gegola is registered at startup
-and used for the DuQana wordmark on sign-in, onboarding and the splash screen.
-
-`scripts/generate-brand-assets.cjs` refreshes the native splash and Android
-adaptive layers from the color mark. The full-color launcher and splash use a
-white background. The Android themed icon uses a white alpha mask, and push
-notifications use their existing density-specific silhouettes.
+The original launcher artwork is in assets/images/icon.png. The Play listing icon and feature graphic are in assets/brand. Live wordmarks use Comfortaa Bold under the license in assets/fonts/Comfortaa-OFL.txt. Run node scripts/generate-brand-assets.cjs to regenerate derived images.
 
 The launch waits for the existing bounded session validation and persisted
 onboarding state. It adds no decorative delay. Font loading errors fall back

@@ -1,0 +1,62 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# Claude Code local config/permissions — machine-specific, not project source
+.claude/
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+app-example
+
+# generated native folders
+/ios
+/android
+smart-duka-64d5c-firebase-adminsdk-fbsvc-50e5904c0d.json
+google-services.json
+
+# Next.js build output (belongs to smart-duka-web, never this repo)
+.next/
+
+# Generated lint report
+lint-results.json
+
+# Local env — never commit real keys
+.env
+.env.*
+!.env.example
+
+.worktrees/
+!google-services.json

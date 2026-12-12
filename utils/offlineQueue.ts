@@ -664,7 +664,20 @@ export const processQueue = async (): Promise<void> => {
 
       try {
         const response = await sendRow(row, token);
-        if (row.local_sale_id) resolveLocalSale(row.local_sale_id, response.data?.data);
+        if (row.local_sale_id) {
+          try {
+            resolveLocalSale(row.local_sale_id, response.data?.data);
+          } catch (resolveErr) {
+            // Server accepted the sale (2xx) but returned an unreadable receipt.
+            // Mark as a permanent failure so it lands in the failed surface
+            // instead of retrying forever (a malformed receipt has no HTTP
+            // status, so recordFailure would otherwise treat it as transient).
+            recordFailure(row, {
+              response: { status: 400, data: { message: 'Server receipt was unavailable' } },
+            });
+            continue;
+          }
+        }
         db.runSync(`DELETE FROM offline_queue WHERE id = ?`, [row.id]);
       } catch (err: any) {
         if (err?.response?.status !== 401) {

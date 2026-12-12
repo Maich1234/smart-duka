@@ -33,6 +33,7 @@ interface DisplayMessage {
   role: 'user' | 'model';
   text: string;
   toolsUsed?: string[];
+  createdAt?: string;
 }
 
 /**
@@ -83,26 +84,15 @@ export default function AiChatScreen() {
   // it still has cached. Cleared once a real conversation id exists again
   // (a message was sent, or a deletion fell back to an older thread).
   const [skipAutoLoad, setSkipAutoLoad] = useState(false);
-  const [inputText, setInputText] = useState(typeof seed === 'string' ? seed : '');
+  const [inputText, setInputText] = useState('');
   const [optimistic, setOptimistic] = useState<OptimisticBatch | null>(null);
+  const followingLatest = useRef(true);
   const listRef = useRef<FlatList<DisplayMessage>>(null);
-
-  // "Ask why" on the Insights screen pushes here with a question in the URL.
-  // Chat is a tab route, so arriving a second time re-uses the mounted screen
-  // and the `useState` initialiser above never runs again — without this the
-  // second tap would land on an empty composer. Applied once per distinct
-  // seed so it can't overwrite what the owner is typing on every re-render.
-  const appliedSeed = useRef(typeof seed === 'string' ? seed : null);
-  useEffect(() => {
-    if (typeof seed === 'string' && seed && seed !== appliedSeed.current) {
-      appliedSeed.current = seed;
-      setInputText(seed);
-    }
-  }, [seed]);
 
   const [historyVisible, setHistoryVisible] = useState(false);
 
-  const { data: history, isLoading: isLoadingLatest, isError: historyError, refetch: refetchHistory } = useConversationHistory(hasAiChat);
+  const historyQuery = useConversationHistory(hasAiChat);
+  const { data: history, isLoading: isLoadingLatest, isError: historyError, refetch: refetchHistory } = historyQuery;
 
   // Derived, not synced from an effect: with nothing explicitly selected (and
   // the user hasn't asked for a blank thread) the most recent conversation is
@@ -111,7 +101,8 @@ export default function AiChatScreen() {
   const conversationId =
     selectedConversationId ?? (skipAutoLoad ? undefined : history?.latest?._id);
 
-  const { data: thread, isLoading: isLoadingThread } = useConversationMessages(conversationId);
+  const threadQuery = useConversationMessages(conversationId);
+  const { data: thread, isLoading: isLoadingThread } = threadQuery;
   const sendMutation = useSendChatMessage(conversationId);
   const archiveMutation = useArchiveConversation();
 
@@ -122,6 +113,7 @@ export default function AiChatScreen() {
         role: m.role,
         text: m.text,
         toolsUsed: m.toolsUsed,
+        createdAt: m.createdAt,
       })),
     [thread]
   );
@@ -177,10 +169,11 @@ export default function AiChatScreen() {
     if (!text || sendMutation.isPending) return;
     setInputText('');
     const sentAt = serverTurnCount;
+    const createdAt = new Date().toISOString();
     setOptimistic({
       conversationId,
       sentAt,
-      turns: [{ _id: `local-user-${sentAt}`, role: 'user', text }],
+      turns: [{ _id: `local-user-${sentAt}`, role: 'user', text, createdAt }],
     });
     sendMutation.mutate(text, {
       onSuccess: (response) => {
@@ -189,11 +182,12 @@ export default function AiChatScreen() {
           conversationId: response.data.conversationId,
           sentAt,
           turns: [
-            { _id: `local-user-${sentAt}`, role: 'user', text },
+            { _id: `local-user-${sentAt}`, role: 'user', text, createdAt },
             {
               _id: reply._id ?? `local-model-${sentAt}`,
               role: 'model',
               text: reply.text,
+              createdAt: reply.createdAt,
               toolsUsed: reply.toolsUsed,
             },
           ],
@@ -215,7 +209,7 @@ export default function AiChatScreen() {
     });
   }, [conversationId, inputText, sendMutation, serverTurnCount, toast]);
 
-  const handleNewChat = () => {
+  const handleNewChat = useCallback((draft = '') => {
     if (sendMutation.isPending) return;
     const maxConversations = plan?.chatLimits?.maxConversations;
     if (maxConversations != null && (history?.totalConversations ?? 0) >= maxConversations) {
@@ -226,28 +220,28 @@ export default function AiChatScreen() {
       return;
     }
     setSelectedConversationId(undefined);
+    followingLatest.current = true;
     setSkipAutoLoad(true);
     setOptimistic(null);
-    setInputText('');
-  };
+    setInputText(draft);
+  }, [history?.totalConversations, plan?.chatLimits?.maxConversations, sendMutation.isPending, toast]);
 
-  // Same re-arrival problem the seed effect above solves: chat is a tab
-  // route, so a second deep link while it's already mounted wouldn't re-run
-  // a useState initializer. Applied once per distinct param value.
-  const appliedNewChatParam = useRef<string | null>(null);
+  // Consume each contextual launch once, including legacy links carrying only a seed.
+  const appliedLaunch = useRef<string | null>(null);
   useEffect(() => {
-    if (typeof newChatParam === 'string' && newChatParam && newChatParam !== appliedNewChatParam.current) {
-      appliedNewChatParam.current = newChatParam;
-      handleNewChat();
+    const draft = typeof seed === 'string' ? seed : '';
+    const launch = newChatParam || draft;
+    if (!launch) {
+      appliedLaunch.current = null;
+      return;
     }
-    // handleNewChat isn't memoized, so it's deliberately omitted — this must
-    // only re-run when the param itself changes, not on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newChatParam]);
+    if (launch === appliedLaunch.current || sendMutation.isPending || archiveMutation.isPending || isLoadingLatest || isSubscriptionLoading) return;
+    appliedLaunch.current = launch;
+    handleNewChat(draft);
+  }, [newChatParam, seed, sendMutation.isPending, archiveMutation.isPending, isLoadingLatest, isSubscriptionLoading, handleNewChat]);
+  const handleDelete = (idToDelete = conversationId) => {
+    if (!idToDelete || sendMutation.isPending || archiveMutation.isPending) return;
 
-  const handleDelete = () => {
-    if (!conversationId || sendMutation.isPending) return;
-    const idToDelete = conversationId;
     alert({
       type: 'confirm',
       title: 'Delete this conversation?',
@@ -260,6 +254,7 @@ export default function AiChatScreen() {
           onPress: () => {
             archiveMutation.mutate(idToDelete, {
               onSuccess: () => {
+                if (conversationId !== idToDelete) return;
                 setSelectedConversationId(undefined);
                 setSkipAutoLoad(false);
                 setOptimistic(null);
@@ -326,6 +321,7 @@ export default function AiChatScreen() {
         right={
           <>
             <AnimatedPressable
+              disabled={sendMutation.isPending || archiveMutation.isPending}
               onPress={() => { setHistoryVisible(true); refetchHistory(); }}
               style={s.headerBtn}
               accessibilityRole="button"
@@ -334,7 +330,7 @@ export default function AiChatScreen() {
               <Ionicons name="time-outline" size={22} color={Colors.textPrimary} />
             </AnimatedPressable>
             <AnimatedPressable
-              onPress={handleNewChat}
+              onPress={() => handleNewChat()}
               style={s.headerBtn}
               accessibilityRole="button"
               accessibilityLabel="Start a new conversation"
@@ -343,7 +339,7 @@ export default function AiChatScreen() {
             </AnimatedPressable>
             {conversationId ? (
               <AnimatedPressable
-                onPress={handleDelete}
+                onPress={() => handleDelete()}
                 style={s.headerBtn}
                 accessibilityRole="button"
                 accessibilityLabel="Delete this conversation"
@@ -356,9 +352,14 @@ export default function AiChatScreen() {
       />
 
       {historyError && <AnimatedPressable onPress={() => { refetchHistory(); }} accessibilityRole="button" style={s.historyError}><Text style={s.historyErrorText}>Could not load past conversations. Tap to retry.</Text></AnimatedPressable>}
+      {threadQuery.isError && !threadQuery.isFetchNextPageError && (
+        <AnimatedPressable accessibilityRole="button" style={s.historyError} onPress={() => void threadQuery.refetch()}>
+          <Text style={s.historyErrorText}>Could not load this conversation. Tap to retry.</Text>
+        </AnimatedPressable>
+      )}
       {showThreadLoading ? (
         <LoadingState />
-      ) : messages.length === 0 ? (
+      ) : threadQuery.isError && !thread && !messages.length ? <View style={s.list} /> : messages.length === 0 ? (
         <ScrollView
           style={s.list}
           contentContainerStyle={s.emptyContent}
@@ -382,6 +383,7 @@ export default function AiChatScreen() {
               role={item.role}
               text={item.text}
               toolsUsed={item.toolsUsed}
+              createdAt={item.createdAt}
               onReport={conversationId && item.role === 'model' && /^[a-f0-9]{24}$/i.test(item._id)
                 ? () => handleReport(conversationId, item._id)
                 : undefined}
@@ -389,8 +391,21 @@ export default function AiChatScreen() {
           )}
           contentContainerStyle={s.listContent}
           keyboardShouldPersistTaps="handled"
+          maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
+          ListHeaderComponent={threadQuery.hasNextPage ? (
+            <AnimatedPressable style={s.olderMessages} accessibilityRole="button" disabled={threadQuery.isFetching}
+              onPress={() => { followingLatest.current = false; void threadQuery.fetchNextPage(); }}>
+              <Text style={s.olderText}>{threadQuery.isFetchNextPageError ? 'Retry earlier messages' : threadQuery.isFetchingNextPage ? 'Loading…' : 'Show earlier messages'}</Text>
+            </AnimatedPressable>
+          ) : undefined}
           ListFooterComponent={sendMutation.isPending ? <TypingIndicator /> : undefined}
-          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
+          onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+            followingLatest.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 64;
+          }}
+          scrollEventThrottle={16}
+          onContentSizeChange={() => {
+            if (followingLatest.current) listRef.current?.scrollToEnd({ animated: false });
+          }}
         />
       )}
 
@@ -398,19 +413,27 @@ export default function AiChatScreen() {
         value={inputText}
         onChangeText={setInputText}
         onSend={handleSend}
-        disabled={sendMutation.isPending || isThreadSyncing}
+        disabled={sendMutation.isPending || isThreadSyncing || (!!conversationId && !thread && threadQuery.isError)}
       />
 
       <ChatHistorySheet
         visible={historyVisible}
         conversations={history?.conversations ?? []}
+        loading={isLoadingLatest}
+        failed={historyError}
+        hasMore={historyQuery.hasNextPage}
+        busy={historyQuery.isFetching}
+        onMore={() => void historyQuery.fetchNextPage()}
+        onRetry={() => historyQuery.isFetchNextPageError ? void historyQuery.fetchNextPage() : void refetchHistory()}
         activeId={conversationId}
+        onDelete={handleDelete}
         onClose={() => setHistoryVisible(false)}
         onSelect={(id) => {
           // Picking a thread cancels any pending "new chat" state, otherwise
           // the auto-load effect would fight the explicit choice.
           setSkipAutoLoad(false);
           setOptimistic(null);
+          followingLatest.current = true;
           setSelectedConversationId(id);
         }}
       />
@@ -419,6 +442,8 @@ export default function AiChatScreen() {
 }
 
 const s = StyleSheet.create({
+  olderMessages: { alignSelf: 'center', minHeight: 44, justifyContent: 'center' },
+  olderText: { color: Colors.primaryDark },
   headerBtn: { padding: 4 },
   historyError: { padding: Spacing.md, backgroundColor: '#FFF7ED' },
   historyErrorText: { color: '#9A3412' },

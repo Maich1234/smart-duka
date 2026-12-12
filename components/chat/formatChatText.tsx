@@ -4,116 +4,74 @@ import { Colors } from '@/constants/Colors';
 import { Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
 
-/**
- * Turns the model's markdown-lite prose (***bold italic***, **bold**,
- * *italic*, `code`, "- " / "1. " lists) into real RN structure instead of
- * showing raw markdown syntax. Deliberately narrow — the chat system prompt
- * caps answers at 150 words of plain business commentary, so this covers
- * everything Gemini actually emits. Not a general markdown renderer; no need
- * for a parser dependency for this.
- */
+/** Native formatting for the short business summaries returned by /ai/chat. */
 export default function formatChatText(text: string): React.ReactNode {
-  const lines = text.split('\n').filter((line) => line.trim() !== '');
   const blocks: React.ReactNode[] = [];
-  let list: { ordered: boolean; items: string[] } | null = null;
+  for (const [i, raw] of text.split(/\r?\n/).entries()) {
+    const line = raw.trim();
+    if (!line) continue;
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    const item = /^([-*+]|\d+[.)])\s+(.+)$/.exec(line);
+    const quote = /^>\s?(.*)$/.exec(line);
 
-  const flushList = (key: string) => {
-    if (!list) return;
-    const { ordered, items } = list;
-    blocks.push(
-      <View key={key} style={s.list}>
-        {items.map((item, i) => (
-          <View key={i} style={s.listRow}>
-            <Text style={s.text}>{ordered ? `${i + 1}.` : '•'}</Text>
-            <Text style={[s.text, s.listItemText]}>{renderInline(item, `${key}-${i}`)}</Text>
-          </View>
-        ))}
-      </View>
-    );
-    list = null;
-  };
-
-  lines.forEach((line, idx) => {
-    const bullet = line.match(/^\s*[-*+]\s+(.*)/);
-    const ordered = line.match(/^\s*\d+\.\s+(.*)/);
-    if (bullet) {
-      if (!list || list.ordered) {
-        flushList(`list-${idx}`);
-        list = { ordered: false, items: [] };
-      }
-      list.items.push(bullet[1]);
-    } else if (ordered) {
-      if (!list || !list.ordered) {
-        flushList(`list-${idx}`);
-        list = { ordered: true, items: [] };
-      }
-      list.items.push(ordered[1]);
-    } else {
-      flushList(`p-${idx}`);
+    if (heading) {
       blocks.push(
-        <Text key={`p-${idx}`} style={[s.text, blocks.length > 0 && s.paragraphSpacing]}>
-          {renderInline(line, `p-${idx}`)}
+        <Text key={i} selectable accessibilityRole="header" style={[s.text, s.heading]}>
+          {renderInline(heading[2])}
+        </Text>
+      );
+    } else if (item) {
+      blocks.push(
+        <View key={i} style={s.listRow}>
+          <Text style={s.text}>{/^\d/.test(item[1]) ? item[1] : '•'}</Text>
+          <Text selectable style={[s.text, s.listItemText]}>{renderInline(item[2])}</Text>
+        </View>
+      );
+    } else {
+      blocks.push(
+        <Text key={i} selectable style={[s.text, i > 0 && s.paragraphSpacing, !!quote && s.quote]}>
+          {renderInline(quote ? quote[1] : line)}
         </Text>
       );
     }
-  });
-  flushList('list-end');
-
+  }
   return <>{blocks}</>;
 }
 
-// Ordered longest-marker-first so e.g. ***x*** is consumed whole rather than
-// leaving stray asterisks once the shorter ** / * alternatives partially match.
-// Underscores are deliberately not treated as emphasis: shop/product names can
-// contain them (e.g. "corner_store"), and italicizing a fragment of one would
-// trade a visible-asterisk bug for a worse, quieter mangled-text bug.
-const EMPHASIS = /(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
-
-function renderInline(line: string, keyPrefix: string): React.ReactNode {
-  return line
-    .split(EMPHASIS)
-    .filter(Boolean)
-    .map((part, i) => {
-      const key = `${keyPrefix}-${i}`;
-      if (part.startsWith('***') && part.endsWith('***')) {
-        return (
-          <Text key={key} style={[s.bold, s.italic]}>
-            {part.slice(3, -3)}
-          </Text>
-        );
-      }
-      if (part.startsWith('**') && part.endsWith('**')) {
-        return (
-          <Text key={key} style={s.bold}>
-            {part.slice(2, -2)}
-          </Text>
-        );
-      }
-      if (part.startsWith('*') && part.endsWith('*')) {
-        return (
-          <Text key={key} style={s.italic}>
-            {part.slice(1, -1)}
-          </Text>
-        );
-      }
-      if (part.startsWith('`') && part.endsWith('`')) {
-        return (
-          <Text key={key} style={s.code}>
-            {part.slice(1, -1)}
-          </Text>
-        );
-      }
-      return <Text key={key}>{part}</Text>;
-    });
+// Match whole spans only. Preserve unmatched punctuation, escaped markers and
+// underscores inside SKUs such as UHT_MILK_500ML.
+function renderInline(line: string): React.ReactNode[] {
+  const spans = /\\([*_\\`])|`([^`]+)`|(\*{1,3})(?![\s*])(\S(?:.*?\S)??)\3(?!\*)|(^|[^\w_])(_{1,3})(?![\s_])(\S(?:.*?\S)??)\6(?![\w_])/g;
+  const parts: React.ReactNode[] = [];
+  let end = 0;
+  for (const match of line.matchAll(spans)) {
+    parts.push(line.slice(end, match.index));
+    if (match[1]) {
+      parts.push(match[1]);
+    } else if (match[2]) {
+      parts.push(<Text key={match.index} style={s.code}>{match[2]}</Text>);
+    } else {
+      if (match[5]) parts.push(match[5]);
+      const marker = match[3] ?? match[6];
+      parts.push(
+        <Text key={match.index} style={[marker.length >= 2 && s.bold, marker.length !== 2 && s.italic]}>
+          {match[4] ?? match[7]}
+        </Text>
+      );
+    }
+    end = match.index! + match[0].length;
+  }
+  parts.push(line.slice(end));
+  return parts;
 }
-
 const s = StyleSheet.create({
   text: { fontSize: Typography.size.small, lineHeight: 20, fontFamily: Typography.fontFamily, color: Colors.textPrimary },
   paragraphSpacing: { marginTop: Spacing.xs },
   bold: { fontFamily: Typography.fontFamilySemiBold, color: Colors.primary },
   italic: { fontStyle: 'italic' },
   code: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', backgroundColor: Colors.border, borderRadius: 3, paddingHorizontal: 3 },
-  list: { marginTop: Spacing.xs, gap: 2 },
+  heading: { fontSize: Typography.size.body, lineHeight: Typography.lineHeight.body, fontFamily: Typography.fontFamilyBold, marginVertical: Spacing.xs },
+  quote: { borderLeftWidth: 2, borderLeftColor: Colors.primary, paddingLeft: Spacing.sm, color: Colors.textSecondary },
   listRow: { flexDirection: 'row', gap: 6 },
   listItemText: { flex: 1 },
 });

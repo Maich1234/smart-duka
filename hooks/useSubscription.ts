@@ -23,7 +23,7 @@ export const useSubscription = () => {
   const serverAccess = query.data?.data?.access;
   const savedDeadline = readShopDeadline(user?.shop?._id);
   const expiresAt = savedDeadline === undefined ? serverAccess?.expiresAt : savedDeadline;
-  const [clock, setClock] = useState(Date.now);
+  const [clock, setClock] = useState(Date.now());
   useEffect(() => {
     const remaining = expiresAt ? Date.parse(expiresAt) - Date.now() : 0;
     const timer = remaining > 0 ? setTimeout(() => setClock(Date.now()), Math.min(remaining, 2_147_000_000)) : undefined;

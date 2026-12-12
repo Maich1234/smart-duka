@@ -35,6 +35,7 @@ const STATUS_FILTERS: { label: string; value: MpesaTransactionStatus | 'all' }[]
 const STATUS_COLORS: Record<MpesaTransactionStatus, { bg: string; text: string; dot: string }> = {
   success: { bg: Colors.successSubtle, text: Colors.success, dot: Colors.success },
   pending: { bg: Colors.warningSubtle, text: '#92400E', dot: Colors.warning },
+  initiating: { bg: Colors.warningSubtle, text: '#92400E', dot: Colors.warning },
   failed: { bg: Colors.dangerSubtle, text: Colors.danger, dot: Colors.danger },
   cancelled: { bg: '#F3F4F6', text: Colors.textSecondary, dot: Colors.textTertiary },
   timeout: { bg: '#F3F4F6', text: Colors.textSecondary, dot: Colors.textTertiary },

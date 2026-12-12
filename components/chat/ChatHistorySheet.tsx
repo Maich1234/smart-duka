@@ -9,45 +9,48 @@ import { Colors } from '@/constants/Colors';
 import { Typography } from '@/constants/Typography';
 import { Spacing } from '@/constants/Spacing';
 
+import { chatTitle, chatTimestamp } from '@/utils/chatLabels';
+import { useChatMarks } from '@/hooks/useChatMarks';
+import { useAlert } from '@/context/AlertContext';
+
 interface ChatHistorySheetProps {
   visible: boolean;
   conversations: ConversationSummary[];
   activeId?: string;
+  loading: boolean;
+  failed: boolean;
+  hasMore: boolean;
+  busy: boolean;
+  onMore: () => void;
+  onRetry: () => void;
   onClose: () => void;
+  onDelete: (id: string) => void;
   onSelect: (id: string) => void;
 }
 
-/** "3 Aug", or "Today" / "Yesterday" for the recent ones a cashier cares about. */
-function relativeDay(iso: string): string {
-  const date = new Date(iso);
-  const today = new Date();
-  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-  const dayMs = 24 * 60 * 60 * 1000;
-
-  if (date.getTime() >= startOfToday) return 'Today';
-  if (date.getTime() >= startOfToday - dayMs) return 'Yesterday';
-  return date.toLocaleDateString('en-KE', { day: 'numeric', month: 'short' });
-}
-
-/**
- * Past DuQana AI conversations.
- *
- * The backend has always kept full history; the chat screen just never showed
- * it, so every new chat appeared to destroy the last one. This is the drawer
- * that makes those threads reachable again — no API change was needed.
- */
 export const ChatHistorySheet: React.FC<ChatHistorySheetProps> = ({
   visible,
   conversations,
-  activeId,
+  activeId, loading, failed, hasMore, busy, onMore, onRetry,
   onClose,
-  onSelect,
-}) => (
-  <BottomSheet visible={visible} onClose={onClose}>
+  onSelect, onDelete,
+}) => {
+  const [selected, setSelected] = React.useState<string>();
+  const { marks, update, ready } = useChatMarks();
+  const { toast } = useAlert();
+  const close = () => { setSelected(undefined); onClose(); };
+  return (
+  <BottomSheet visible={visible} onClose={close}>
     <View style={styles.sheet}>
       <Text style={styles.title}>Past conversations</Text>
 
-      {conversations.length === 0 ? (
+      {failed && (
+        <AnimatedPressable onPress={onRetry} accessibilityRole="button" style={styles.row}>
+          <Text style={styles.rowTitle}>Could not load conversations. Tap to retry.</Text>
+        </AnimatedPressable>
+      )}
+      {loading ? <Text style={styles.rowMeta}>Loading conversations…</Text> : conversations.length === 0 ? (
+        failed ? null :
         <View style={styles.empty}>
           <EmptyState
             title="No past conversations"
@@ -59,35 +62,70 @@ export const ChatHistorySheet: React.FC<ChatHistorySheetProps> = ({
           data={conversations}
           keyExtractor={(item) => item._id}
           style={styles.list}
+          ListFooterComponent={hasMore && !failed ? (
+            <AnimatedPressable onPress={onMore} disabled={busy} accessibilityRole="button" style={styles.row}>
+              <Text style={styles.rowTitle}>{busy ? 'Loading…' : 'Show older conversations'}</Text>
+            </AnimatedPressable>
+          ) : undefined}
           renderItem={({ item }) => {
             const isActive = item._id === activeId;
+            const title = chatTitle(item.title, item.createdAt);
+            const flags = marks[item._id];
             return (
+              <View>
               <AnimatedPressable
+                onLongPress={() => setSelected(item._id)}
+                accessibilityHint="Hold for conversation actions"
+                accessibilityActions={[{ name: 'longpress', label: 'Conversation actions' }]}
+                onAccessibilityAction={() => setSelected(item._id)}
                 onPress={() => {
                   onSelect(item._id);
-                  onClose();
+                  close();
                 }}
                 style={[styles.row, isActive && styles.rowActive]}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isActive }}
-                accessibilityLabel={item.title ?? 'Untitled conversation'}
+                accessibilityLabel={title}
               >
                 <Ionicons
                   name={isActive ? 'chatbubble' : 'chatbubble-outline'}
                   size={18}
-                  color={isActive ? Colors.primary : Colors.textTertiary}
+                  color={isActive ? Colors.primary : Colors.textSecondary}
                 />
                 <View style={styles.rowText}>
                   <Text style={[styles.rowTitle, isActive && styles.rowTitleActive]} numberOfLines={1}>
-                    {item.title ?? 'Untitled conversation'}
+                    {title}
                   </Text>
                   <Text style={styles.rowMeta}>
-                    {relativeDay(item.lastMessageAt)} · {item.messageCount} message
+                    {chatTimestamp(item.lastMessageAt)} · {item.messageCount} message
                     {item.messageCount === 1 ? '' : 's'}
                   </Text>
                 </View>
+                {flags?.favourite && <Ionicons accessibilityLabel="Favourite" name="star" size={16} color={Colors.accentDark} />}
+                {flags?.important && <Ionicons accessibilityLabel="Important" name="flag" size={16} color={Colors.primaryDark} />}
                 {isActive && <Text style={styles.currentTag}>Current</Text>}
               </AnimatedPressable>
+              {selected === item._id && (
+                <View style={styles.actions}>
+                  {(['favourite', 'important'] as const).map(flag => (
+                    <AnimatedPressable key={flag} accessibilityRole="button" style={styles.action}
+                      disabled={!ready || update.isPending}
+                      onPress={() => update.mutate({ id: item._id, flag }, {
+                        onSuccess: () => setSelected(undefined),
+                        onError: () => toast({ type: 'error', message: 'Could not save your change.' }),
+                      })}>
+                      <Text style={styles.currentTag}>{flags?.[flag] ? 'Unmark' : 'Mark'} {flag}</Text>
+                    </AnimatedPressable>
+                  ))}
+                  <AnimatedPressable style={styles.action} accessibilityRole="button" onPress={() => { close(); onDelete(item._id); }}>
+                    <Text style={{ color: Colors.danger }}>Delete</Text>
+                  </AnimatedPressable>
+                  <AnimatedPressable style={styles.action} accessibilityRole="button" onPress={() => setSelected(undefined)}>
+                    <Text>Cancel</Text>
+                  </AnimatedPressable>
+                </View>
+              )}
+              </View>
             );
           }}
         />
@@ -96,7 +134,11 @@ export const ChatHistorySheet: React.FC<ChatHistorySheetProps> = ({
   </BottomSheet>
 );
 
+};
+
 const styles = StyleSheet.create({
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  action: { minHeight: 44, justifyContent: 'center', paddingHorizontal: Spacing.xs },
   sheet: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.md, paddingBottom: Spacing.sm },
   title: {
     fontSize: Typography.size.h3,
@@ -126,7 +168,7 @@ const styles = StyleSheet.create({
   rowMeta: {
     fontSize: Typography.size.caption,
     fontFamily: Typography.fontFamily,
-    color: Colors.textTertiary,
+    color: Colors.textSecondary,
   },
   currentTag: {
     fontSize: Typography.size.caption,

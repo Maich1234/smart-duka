@@ -132,9 +132,9 @@ export function NewPurchaseScreen() {
     mutationFn: createPurchase,
     onSuccess: (data, submitted) => {
       posthog?.capture('purchase_recorded', {
-        payment_method: submitted.paymentMethod,
+        payment_method: submitted.paymentMethod ?? 'cash',
         item_count: submitted.items.length,
-        additional_cost_count: submitted.additionalCosts.length,
+        additional_cost_count: (submitted.additionalCosts ?? []).length,
       });
       queryClient.invalidateQueries({ queryKey: ['purchases'] });
       queryClient.invalidateQueries({ queryKey: ['purchaseStats'] });
@@ -148,9 +148,9 @@ export function NewPurchaseScreen() {
     onError: (error: any, submitted) => {
       if (isOfflineQueued(error)) {
         posthog?.capture('purchase_recorded', {
-          payment_method: submitted.paymentMethod,
+          payment_method: submitted.paymentMethod ?? 'cash',
           item_count: submitted.items.length,
-          additional_cost_count: submitted.additionalCosts.length,
+          additional_cost_count: (submitted.additionalCosts ?? []).length,
           saved_offline: true,
         });
         clear();

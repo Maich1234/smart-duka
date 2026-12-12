@@ -347,7 +347,7 @@ export default function RootLayout() {
     Inter_400Regular,
     Inter_600SemiBold,
     Inter_700Bold,
-    Gegola: require('@/assets/fonts/Gegola.otf'),
+    ComfortaaBold: require('@/assets/fonts/Comfortaa-Bold.ttf'),
   });
 
   useEffect(() => {

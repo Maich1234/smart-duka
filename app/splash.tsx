@@ -3,7 +3,6 @@ import { Image, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { BRAND } from '@/components/brand/DuQanaMark';
 import { Typography } from '@/constants/Typography';
 import { useAuthStore } from '@/store/authStore';
 import { useOnboardingStore } from '@/store/onboardingStore';
@@ -30,10 +29,9 @@ export default function SplashScreen() {
     <View style={styles.container}>
       <StatusBar style="dark" />
       {/* The same centred artwork, size and background as the native splash. */}
-      <Image source={require('@/assets/images/brand-symbol.png')} style={styles.symbol}
+      <Image source={require('@/assets/images/splash-icon.png')} style={styles.symbol}
         accessible accessibilityLabel="DuQana is opening" />
       <SafeAreaView style={styles.footer} edges={['bottom']}>
-        <Text style={styles.wordmark}>DuQana</Text>
         <Text style={styles.tagline}>Your shop, all together.</Text>
       </SafeAreaView>
     </View>
@@ -43,6 +41,5 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center' },
   symbol: { width: 160, height: 160 },
   footer: { position: 'absolute', bottom: 24, left: 24, right: 24, alignItems: 'center' },
-  wordmark: { color: BRAND.green, fontFamily: Typography.fontFamilyLogo, fontSize: 32 },
   tagline: { color: '#435E55', fontFamily: Typography.fontFamily, fontSize: 14, marginTop: 10 },
 });

@@ -122,8 +122,8 @@ function NewProductForm({ draftKey, scannedBarcode, returnTo, productName, isOwn
     mutationFn: createProduct,
     onSuccess: async (data, submitted) => {
       posthog?.capture('product_created', {
-        product_type: submitted.productType,
-        tracks_inventory: submitted.trackInventory,
+        product_type: submitted.productType ?? 'standard',
+        tracks_inventory: submitted.trackInventory ?? false,
       });
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['priceHealth'] });
@@ -138,8 +138,8 @@ function NewProductForm({ draftKey, scannedBarcode, returnTo, productName, isOwn
     onError: async (error: any, submitted) => {
       if (isOfflineQueued(error)) {
         posthog?.capture('product_created', {
-          product_type: submitted.productType,
-          tracks_inventory: submitted.trackInventory,
+          product_type: submitted.productType ?? 'standard',
+          tracks_inventory: submitted.trackInventory ?? false,
           saved_offline: true,
         });
         await clearAfterSave();

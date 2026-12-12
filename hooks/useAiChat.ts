@@ -1,46 +1,44 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { getConversations, getConversation, sendChatMessage, archiveConversation } from '@/services/aiChat';
 
 const CONVERSATIONS_KEY = ['aiChat', 'conversations'] as const;
 const conversationKey = (id: string) => ['aiChat', 'conversation', id] as const;
 
-/** How many past threads the history drawer lists. */
-const HISTORY_LIMIT = 50;
+type Page = { pagination: { page: number; pages: number } };
 
-/**
- * The owner's conversation history, most recent first.
- *
- * This used to fetch `{ limit: 1 }` and throw the rest away: the backend has
- * always stored and paginated every thread, but the UI only ever showed the
- * newest one, and starting a new chat made the previous thread permanently
- * unreachable — which reads as "the app deleted my chat". Worse, the plan-cap
- * message told owners to "delete an old one" when they had no way to see any.
- *
- * The first entry is still the thread the screen auto-opens, so the previous
- * single-thread behaviour is preserved; the rest now feeds the history drawer.
- * `totalConversations` comes from the list endpoint's own pagination, so the
- * plan's conversation cap can be pre-empted client-side without a dedicated
- * count endpoint.
- */
+function nextPage(last: Page) {
+  return last.pagination.page < last.pagination.pages ? last.pagination.page + 1 : undefined;
+}
+
 export const useConversationHistory = (enabled: boolean) =>
-  useQuery({
-    queryKey: CONVERSATIONS_KEY,
-    queryFn: () => getConversations({ limit: HISTORY_LIMIT }),
+  useInfiniteQuery({
+    queryKey: [...CONVERSATIONS_KEY, 'pages'],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => getConversations({ page: pageParam, limit: 50 }),
+    getNextPageParam: nextPage,
     enabled,
-    select: (res) => ({
-      conversations: res.data,
-      latest: res.data[0] ?? null,
-      totalConversations: res.pagination.total,
+    select: ({ pages }) => ({
+      conversations: Array.from(new Map(pages.flatMap(page => page.data).map(row => [row._id, row])).values()),
+      latest: pages[0].data[0] ?? null,
+      totalConversations: pages[0].pagination.total,
     }),
   });
 
 export const useConversationMessages = (conversationId: string | undefined) =>
-  useQuery({
-    queryKey: conversationId ? conversationKey(conversationId) : conversationKey('none'),
-    queryFn: () => getConversation(conversationId as string),
+  useInfiniteQuery({
+    queryKey: [...conversationKey(conversationId ?? 'none'), 'pages'],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => getConversation(conversationId!, { page: pageParam }),
+    getNextPageParam: nextPage,
     enabled: !!conversationId,
+    select: ({ pages }) => ({
+      ...pages[0],
+      data: {
+        ...pages[0].data,
+        messages: Array.from(new Map(pages.slice().reverse().flatMap(page => page.data.messages).map(row => [row._id, row])).values()),
+      },
+    }),
   });
-
 /**
  * Sends one message. The server returns only the model's turn (not an echo
  * of the user's own message) — the composer is responsible for showing an

@@ -19,10 +19,10 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 export function ToolsUsedFootnote({ toolsUsed }: { toolsUsed: string[] }) {
-  const labels = toolsUsed.map((t) => TOOL_LABELS[t] ?? t).join(', ');
+  const labels = Array.from(new Set(toolsUsed.map((tool) => TOOL_LABELS[tool] ?? tool.replace(/^get_/, '').replace(/_/g, ' ')))).join(', ');
   return <Text style={s.text}>Based on: {labels}</Text>;
 }
 
 const s = StyleSheet.create({
-  text: { fontSize: 11, fontFamily: Typography.fontFamily, color: Colors.textTertiary, marginTop: 4, marginLeft: 4 },
+  text: { fontSize: Typography.size.caption, fontFamily: Typography.fontFamily, color: Colors.textSecondary, marginTop: 4, marginLeft: 4 },
 });

@@ -2,6 +2,7 @@ import { PriceAlertCard } from '@/components/inventory/PriceAlerts';
 import React, { useCallback, useMemo, useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { router } from 'expo-router';
+import { useAiAccess } from '@/hooks/useAiAccess';
 import { useTabBarHeight } from '@/hooks/useTabBarHeight';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -85,6 +86,7 @@ const DashboardSkeleton = () => (
 
 export default function OwnerDashboard() {
   const user = useAuthStore((s: AuthState) => s.user);
+  const { hasAiAccess } = useAiAccess();
   const tabBarHeight = useTabBarHeight();
   const insets = useSafeAreaInsets();
   const { data, isLoading, isRefetching, isError, refetch } = useQuery({
@@ -101,7 +103,9 @@ export default function OwnerDashboard() {
   // Either grant is enough to see the list — matches getQuotations' own
   // permission check (create_quotation for drafting, convert_quotation_to_sale
   // for a view-only look at converting one to a sale).
-  const showQuotationsTile = usePermission('create_quotation') || usePermission('convert_quotation_to_sale');
+  const canCreateQuotation = usePermission('create_quotation');
+  const canConvertQuotation = usePermission('convert_quotation_to_sale');
+  const showQuotationsTile = canCreateQuotation || canConvertQuotation;
   const actionTiles = useMemo(() => {
     const base = showPurchasesTile ? [BASE_ACTION_TILES[0], PURCHASES_TILE, ...BASE_ACTION_TILES.slice(1)] : BASE_ACTION_TILES;
     return showQuotationsTile ? [...base, QUOTATIONS_TILE] : base;
@@ -201,6 +205,18 @@ export default function OwnerDashboard() {
 
           {/* 3 · What does it mean? */}
           <DailyBrief data={dashboard} />
+          {hasAiAccess && (
+            <AnimatedPressable
+              style={styles.chatLink}
+              onPress={() => router.push('/(owner)/chat')}
+              accessibilityRole="button"
+              accessibilityLabel="Ask DuQana"
+            >
+              <Ionicons name="chatbubble-ellipses-outline" size={20} color={Colors.primaryDark} />
+              <Text style={styles.chatLabel}>Ask DuQana</Text>
+              <Ionicons name="chevron-forward" size={16} color={Colors.primaryDark} />
+            </AnimatedPressable>
+          )}
 
           {/* First-week checklist — self-retires once the shop is running */}
           <GettingStartedChecklist />
@@ -276,6 +292,12 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
     gap: Spacing.md,
   },
+  chatLink: {
+    marginHorizontal: Spacing.md, marginBottom: Spacing.md, minHeight: 48,
+    paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: 12,
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, backgroundColor: Colors.primarySubtle,
+  },
+  chatLabel: { flex: 1, color: Colors.primaryDark, fontFamily: Typography.fontFamilySemiBold, fontSize: Typography.size.body },
   skeletonHeader: {
     paddingTop: Spacing.xl,
     gap: 4,

@@ -98,7 +98,7 @@ export default function OwnerInsights() {
               onAskWhy={() =>
                 router.push({
                   pathname: '/(owner)/chat',
-                  params: { seed: "Can you explain today's business summary in more detail and what I should watch out for?" },
+                  params: { new: String(Date.now()), seed: "Can you explain today's business summary in more detail and what I should watch out for?" },
                 })
               }
             />

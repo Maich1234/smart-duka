@@ -18,7 +18,7 @@ export const Typography = {
   fontFamilyBold: 'Inter_700Bold',
   fontFamilySemiBold: 'Inter_600SemiBold',
   // Dedicated brand display font — the "DuQana" wordmark only, never body copy.
-  fontFamilyLogo: 'Gegola',
+  fontFamilyLogo: 'ComfortaaBold',
   fontWeight: {
     regular: '400',
     medium: '500',

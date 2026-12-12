@@ -109,8 +109,8 @@ function EditProductForm({ id, product }: { id: string; product: Product }) {
     mutationFn: (data: UpdateProductData) => updateProduct(id, data),
     onSuccess: (data, submitted) => {
       posthog?.capture('product_updated', {
-        product_type: submitted.productType,
-        tracks_inventory: submitted.trackInventory,
+        product_type: submitted.productType ?? 'standard',
+        tracks_inventory: submitted.trackInventory ?? false,
       });
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['priceHealth'] });

@@ -37,7 +37,7 @@ export function ChatComposer({ value, onChangeText, onSend, disabled }: ChatComp
         accessibilityLabel="Send message"
         accessibilityState={{ disabled: !canSend }}
       >
-        <Ionicons name="arrow-up" size={18} color={Colors.white} />
+        <Ionicons name="arrow-up" size={18} color={canSend ? Colors.white : Colors.textSecondary} />
       </AnimatedPressable>
     </View>
   );
@@ -48,19 +48,18 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: Spacing.sm,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
+    marginHorizontal: Spacing.md,
+    paddingHorizontal: Spacing.xs,
+    paddingVertical: Spacing.xs,
+    borderWidth: 1,
+    borderRadius: BorderRadius.sheet,
+    borderColor: Colors.borderStrong,
     backgroundColor: Colors.surface,
   },
   input: {
     flex: 1,
     maxHeight: 120,
     minHeight: 44,
-    borderRadius: BorderRadius.lg,
-    borderWidth: 1,
-    borderColor: Colors.border,
     paddingHorizontal: 14,
     paddingVertical: 10,
     fontSize: Typography.size.small,
@@ -68,8 +67,8 @@ const s = StyleSheet.create({
     color: Colors.textPrimary,
   },
   sendButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: BorderRadius.full,
     backgroundColor: Colors.primary,
     alignItems: 'center',
